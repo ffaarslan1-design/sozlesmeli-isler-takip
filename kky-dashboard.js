@@ -376,6 +376,34 @@
     </div>
   `;
 
+async function loadContractSummary() {
+    const totalElement = document.getElementById('kkyContracts');
+    const completedElement = document.getElementById('kkyCompletedContracts');
+
+    if (!totalElement || !completedElement || !supabaseClient) return;
+
+    const { count: total, error: totalError } = await supabaseClient
+        .from('sozlesmeli_isler')
+        .select('id', { count: 'exact', head: true });
+
+    const { count: completed, error: completedError } = await supabaseClient
+        .from('sozlesmeli_isler')
+        .select('id', { count: 'exact', head: true })
+        .eq('tamamlandi', true);
+
+    if (totalError || completedError) {
+        console.error('Sözleşmeli işler özeti alınamadı:', totalError || completedError);
+        totalElement.textContent = '!';
+        completedElement.textContent = '!';
+        return;
+    }
+
+    totalElement.textContent = total ?? 0;
+    completedElement.textContent = completed ?? 0;
+}
+
+loadContractSummary();
+
   main.insertAdjacentElement('beforebegin', dashboard);
      // Personel Yönetimi ekranı
   const personnelView = document.createElement('section');
