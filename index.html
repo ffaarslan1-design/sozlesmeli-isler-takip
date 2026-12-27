@@ -58,6 +58,75 @@
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
 
+<!-- KKY Yönetim Paneli Giriş Ekranı -->
+<div id="loginScreen"
+     class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950 px-4">
+
+    <div class="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl">
+
+        <div class="mb-7 text-center">
+            <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-600 text-white text-2xl">
+                <i class="fa-solid fa-train"></i>
+            </div>
+
+            <h1 class="text-2xl font-bold text-slate-900">
+                KKY Yönetim Paneli
+            </h1>
+
+            <p class="mt-2 text-sm text-slate-500">
+                Devam etmek için hesabınızla giriş yapın.
+            </p>
+        </div>
+
+        <form id="loginForm" class="space-y-5">
+
+            <div>
+                <label class="mb-2 block text-sm font-semibold text-slate-700">
+                    E-posta adresi
+                </label>
+                <input
+                    id="loginEmail"
+                    type="email"
+                    required
+                    autocomplete="username"
+                    placeholder="E-posta adresiniz"
+                    class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100">
+            </div>
+
+            <div>
+                <label class="mb-2 block text-sm font-semibold text-slate-700">
+                    Şifre
+                </label>
+                <input
+                    id="loginPassword"
+                    type="password"
+                    required
+                    autocomplete="current-password"
+                    placeholder="Şifreniz"
+                    class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100">
+            </div>
+
+            <p id="loginError"
+               class="hidden rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
+            </p>
+
+            <button
+                id="btnLogin"
+                type="submit"
+                class="w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white transition hover:bg-indigo-700">
+                <i class="fa-solid fa-right-to-bracket mr-2"></i>
+                Giriş Yap
+            </button>
+
+        </form>
+
+        <p class="mt-6 text-center text-xs text-slate-400">
+            TCDD Taşımacılık A.Ş. · Bilgi Teknolojileri
+        </p>
+
+    </div>
+</div>
+
     <!-- Yükleniyor Overlay -->
     <div id="loadingOverlay" class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-900/35 backdrop-blur-[2px]">
         <div class="bg-white rounded-2xl px-6 py-4 shadow-xl border border-slate-200 flex items-center gap-3">
