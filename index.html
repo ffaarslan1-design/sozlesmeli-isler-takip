@@ -670,7 +670,13 @@ create policy "dev_all_access" on public.sozlesmeli_isler
                 return false;
             }
             try {
-                supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey);
+                supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey, {
+                    auth: {
+                            persistSession: true,
+                            autoRefreshToken: true,
+                            detectSessionInUrl: true
+                           }
+});
                 return true;
             } catch (err) {
                 console.error(err);
