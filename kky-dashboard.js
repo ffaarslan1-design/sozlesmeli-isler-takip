@@ -339,6 +339,201 @@
   `;
 
   main.insertAdjacentElement('beforebegin', dashboard);
+     // Personel Yönetimi ekranı
+  const personnelView = document.createElement('section');
+  personnelView.id = 'kkyPersonnelView';
+  personnelView.className = 'hidden';
+  personnelView.style.cssText =
+    'max-width:1680px;margin:0 auto;width:100%;padding:24px 16px 40px;';
+
+  personnelView.innerHTML = `
+    <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-3 mb-6">
+      <div>
+        <div class="text-xs font-bold tracking-widest text-slate-500 uppercase">
+          KKY Şube Müdürlüğü
+        </div>
+        <h2 class="text-2xl md:text-3xl font-bold text-slate-800 mt-1">
+          Personel Yönetimi
+        </h2>
+        <p class="text-sm text-slate-500 mt-1">
+          Personel kayıtları, modül sorumlulukları ve iletişim bilgileri
+        </p>
+      </div>
+      <button id="kkyAddPersonnel"
+        class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-4 py-2.5 text-sm font-semibold">
+        <i class="fa-solid fa-plus mr-2"></i>Personel Ekle
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
+      <div class="kky-card">
+        <div class="kky-label">Toplam Personel</div>
+        <div class="kky-value" id="personnelTotal">—</div>
+      </div>
+      <div class="kky-card">
+        <div class="kky-label">Aktif Personel</div>
+        <div class="kky-value text-emerald-700" id="personnelActive">—</div>
+      </div>
+      <div class="kky-card">
+        <div class="kky-label">Pasif Personel</div>
+        <div class="kky-value text-slate-500" id="personnelPassive">—</div>
+      </div>
+    </div>
+
+    <div class="kky-card mb-5">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input id="personnelSearch" type="text"
+          placeholder="Personel adı veya unvan ara..."
+          class="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-blue-500">
+
+        <select id="personnelModuleFilter"
+          class="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-blue-500">
+          <option value="">Tüm Modüller</option>
+          <option>FKYS</option>
+          <option>İKYS</option>
+          <option>ABYS</option>
+          <option>AVYS</option>
+          <option>PYS</option>
+          <option>MSKYS</option>
+          <option>YBS</option>
+          <option>İYBS</option>
+          <option>Diğer</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="kky-card">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="kky-section-title">Personel Listesi</h3>
+        <span class="text-xs text-slate-500" id="personnelListCount"></span>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="kky-table">
+          <thead>
+            <tr>
+              <th>Ad Soyad</th>
+              <th>Unvan</th>
+              <th>Modül</th>
+              <th>E-posta</th>
+              <th>Durum</th>
+              <th>İşlemler</th>
+            </tr>
+          </thead>
+          <tbody id="personnelTableBody">
+            <tr><td colspan="6" class="text-center text-slate-400">Yükleniyor...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  dashboard.insertAdjacentElement('afterend', personnelView);
+
+  // Personel modalı
+  const personnelModal = document.createElement('div');
+  personnelModal.id = 'personnelModal';
+  personnelModal.className =
+    'hidden fixed inset-0 z-50 bg-slate-900/50 items-center justify-center p-4';
+
+  personnelModal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center p-5 border-b">
+        <h3 id="personnelModalTitle" class="text-lg font-bold text-slate-800">
+          Personel Ekle
+        </h3>
+        <button type="button" id="personnelModalClose"
+          class="text-slate-400 hover:text-slate-700 text-xl">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="personnelForm" class="p-5 space-y-4">
+        <input type="hidden" id="personnelId">
+
+        <div>
+          <label class="block text-sm font-semibold text-slate-600 mb-1">Ad Soyad *</label>
+          <input id="personnelName" required
+            class="w-full border rounded-lg px-3 py-2.5 text-sm">
+        </div>
+
+        <div>
+          <label class="block text-sm font-semibold text-slate-600 mb-1">Unvan</label>
+          <input id="personnelTitle"
+            class="w-full border rounded-lg px-3 py-2.5 text-sm">
+        </div>
+
+        <div>
+          <label class="block text-sm font-semibold text-slate-600 mb-1">Modül</label>
+          <select id="personnelModule"
+            class="w-full border rounded-lg px-3 py-2.5 text-sm">
+            <option value="">Modül seçiniz</option>
+            <option>FKYS</option>
+            <option>İKYS</option>
+            <option>ABYS</option>
+            <option>AVYS</option>
+            <option>PYS</option>
+            <option>MSKYS</option>
+            <option>YBS</option>
+            <option>İYBS</option>
+            <option>Diğer</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-sm font-semibold text-slate-600 mb-1">E-posta</label>
+          <input id="personnelEmail" type="email"
+            class="w-full border rounded-lg px-3 py-2.5 text-sm">
+        </div>
+
+        <div>
+          <label class="block text-sm font-semibold text-slate-600 mb-1">Telefon</label>
+          <input id="personnelPhone"
+            class="w-full border rounded-lg px-3 py-2.5 text-sm">
+        </div>
+
+        <label class="flex items-center gap-2 text-sm text-slate-700">
+          <input id="personnelIsActive" type="checkbox" checked>
+          Aktif personel
+        </label>
+
+        <div id="personnelFormError"
+          class="hidden text-sm text-red-700 bg-red-50 rounded-lg p-3"></div>
+
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" id="personnelCancel"
+            class="border rounded-lg px-4 py-2 text-sm">Vazgeç</button>
+          <button type="submit" id="personnelSave"
+            class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-5 py-2 text-sm font-semibold">
+            Kaydet
+          </button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  document.body.appendChild(personnelModal);
+
+  // Personel detay modalı
+  const personnelDetailModal = document.createElement('div');
+  personnelDetailModal.id = 'personnelDetailModal';
+  personnelDetailModal.className =
+    'hidden fixed inset-0 z-50 bg-slate-900/50 items-center justify-center p-4';
+
+  personnelDetailModal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg">
+      <div class="flex justify-between items-center p-5 border-b">
+        <h3 class="text-lg font-bold text-slate-800">Personel Detayı</h3>
+        <button type="button" id="personnelDetailClose"
+          class="text-slate-400 hover:text-slate-700 text-xl">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="personnelDetailContent" class="p-5"></div>
+    </div>
+  `;
+
+  document.body.appendChild(personnelDetailModal);
 
   // Yardımcı fonksiyonlar
   function safeText(value) {
