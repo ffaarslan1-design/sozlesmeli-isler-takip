@@ -148,6 +148,10 @@
         <i class="fa-solid fa-chart-pie mr-2"></i>Genel Bakış
       </button>
       <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold"
+        data-view="personnel">
+        <i class="fa-solid fa-users mr-2"></i>Personel
+      </button>
+      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold"
         data-view="contracts">
         <i class="fa-solid fa-file-contract mr-2"></i>Sözleşmeler
       </button>
