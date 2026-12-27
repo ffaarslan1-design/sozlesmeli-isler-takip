@@ -1165,17 +1165,23 @@
     });
   // Ekran geçişleri
   function showView(view) {
-    const isContracts = view === 'contracts';
+  const isContracts = view === 'contracts';
+  const isPersonnel = view === 'personnel';
 
-    dashboard.classList.toggle('hidden', isContracts);
-    main.classList.toggle('hidden', !isContracts);
+  dashboard.classList.toggle('hidden', isContracts || isPersonnel);
+  personnelView.classList.toggle('hidden', !isPersonnel);
+  main.classList.toggle('hidden', !isContracts);
 
-    nav.querySelectorAll('[data-view]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.view === view);
-    });
+  nav.querySelectorAll('[data-view]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
 
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (isPersonnel) {
+    loadPersonnel();
   }
+
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
   nav.addEventListener('click', event => {
     const btn = event.target.closest('[data-view]');
