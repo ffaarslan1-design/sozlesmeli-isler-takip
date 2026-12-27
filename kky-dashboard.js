@@ -271,6 +271,40 @@
           </div>
         </div>
       </div>
+            </div>
+
+      <!-- Sözleşmeli İşler -->
+      <div class="kky-card cursor-pointer hover:shadow-md transition"
+           id="kkyContractsCard">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Toplam Sözleşmeli İş</div>
+            <div class="kky-value" id="kkyContracts">—</div>
+            <div class="kky-muted">Kayıtlı tüm sözleşmeli işler</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-file-contract"></i>
+          </div>
+        </div>
+      </div>
+
+      <div class="kky-card cursor-pointer hover:shadow-md transition"
+           id="kkyCompletedContractsCard">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Tamamlanan Sözleşmeli İş</div>
+            <div class="kky-value" id="kkyCompletedContracts">—</div>
+            <div class="kky-muted">Tamamlanmış sözleşmeli işler</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-green-50 text-green-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-circle-check"></i>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Proje ve görev özetleri -->
     </div>
 
     <!-- Proje ve görev özetleri -->
