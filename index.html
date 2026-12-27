@@ -731,29 +731,41 @@ create policy "dev_all_access" on public.sozlesmeli_isler
             };
         }
 
-        function initSupabaseClient() {
-            const cfg = getSupabaseConfig();
-            if (!cfg.url || !cfg.anonKey || !window.supabase) {
-                supabaseClient = null;
-                setConnectionBadge('local', 'Yerel Mod (localStorage)');
-                return false;
+       function initSupabaseClient() {
+    // Bağlantı daha önce kurulduysa yeniden oluşturma.
+    if (supabaseClient) {
+        return true;
+    }
+
+    const cfg = getSupabaseConfig();
+
+    if (!cfg.url || !cfg.anonKey || !window.supabase) {
+        supabaseClient = null;
+        setConnectionBadge('local', 'Yerel Mod (localStorage)');
+        return false;
+    }
+
+    try {
+        supabaseClient = window.supabase.createClient(
+            cfg.url,
+            cfg.anonKey,
+            {
+                auth: {
+                    persistSession: true,
+                    autoRefreshToken: true,
+                    detectSessionInUrl: true
+                }
             }
-            try {
-                supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey, {
-                    auth: {
-                            persistSession: true,
-                            autoRefreshToken: true,
-                            detectSessionInUrl: true
-                           }
-});
-                return true;
-            } catch (err) {
-                console.error(err);
-                supabaseClient = null;
-                setConnectionBadge('error', 'İstemci Hatası');
-                return false;
-            }
-        }
+        );
+
+        return true;
+
+    } catch (err) {
+        console.error('Supabase bağlantı hatası:', err);
+        supabaseClient = null;
+        return false;
+    }
+}
 
         // DB <-> Uygulama Dönüştürücüler
         function mapDbRowToContract(row) {
