@@ -434,7 +434,7 @@
 
     const results = await Promise.all([
       readTable('personnel',
-        'id,full_name,title,unit,is_active,created_at',
+        'id,full_name,title,module,email,phone,is_active,created_at',
         'full_name', true),
 
       readTable('applications',
