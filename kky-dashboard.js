@@ -1,6 +1,7 @@
 
-/* KKY Şube Yönetici Paneli - Dashboard
-   Mevcut sözleşme verilerini değiştirmez veya silmez.
+/* KKY Şube Yönetim Paneli
+   Dashboard verileri Supabase'den okunur.
+   Sözleşmeli İşler modülüne ve verilerine müdahale etmez.
 */
 (function () {
   'use strict';
@@ -8,9 +9,8 @@
   const main = document.querySelector('main');
   const header = document.querySelector('header');
 
-  if (!main || !header || typeof contracts === 'undefined' ||
-      typeof renderTable !== 'function') {
-    console.error('KKY Dashboard: Mevcut sözleşme uygulaması bulunamadı.');
+  if (!main || !header || typeof supabaseClient === 'undefined') {
+    console.error('KKY Dashboard: Ana uygulama veya Supabase bağlantısı bulunamadı.');
     return;
   }
 
@@ -48,20 +48,20 @@
       color:#64748b;
       font-size:11px;
       font-weight:700;
-      letter-spacing:.07em;
+      letter-spacing:.06em;
       text-transform:uppercase;
     }
     .kky-value {
       color:#17345b;
-      font-size:27px;
+      font-size:29px;
       line-height:1.2;
       font-weight:750;
-      margin-top:9px;
+      margin-top:10px;
     }
     .kky-muted {
       color:#64748b;
       font-size:12px;
-      margin-top:6px;
+      margin-top:7px;
     }
     .kky-section-title {
       color:#17345b;
@@ -94,7 +94,26 @@
       color:#1d4ed8;
       font-size:11px;
       font-weight:700;
+      white-space:nowrap;
     }
+    .kky-error {
+      color:#b45309;
+      background:#fffbeb;
+      border:1px solid #fde68a;
+      border-radius:10px;
+      padding:10px 12px;
+      font-size:12px;
+    }
+    .kky-refresh {
+      background:#fff;
+      border:1px solid #cbd5e1;
+      color:#334155;
+      border-radius:9px;
+      padding:9px 13px;
+      font-size:12px;
+      font-weight:600;
+    }
+    .kky-refresh:hover { background:#f8fafc; }
     @media (min-width:768px) {
       #kkyDashboard { padding:28px 24px 44px; }
     }
@@ -118,36 +137,28 @@
     if (icon) icon.className = 'fa-solid fa-train text-lg';
   }
 
+  // Üst menü
   const nav = document.createElement('nav');
   nav.id = 'kkyNav';
   nav.className = 'sticky top-[72px] z-20 shadow-sm';
-
   nav.innerHTML = `
     <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap gap-2">
-      <button class="kky-nav-btn active rounded-lg px-4 py-2 text-sm font-semibold" data-view="dashboard">
+      <button class="kky-nav-btn active rounded-lg px-4 py-2 text-sm font-semibold"
+        data-view="dashboard">
         <i class="fa-solid fa-chart-pie mr-2"></i>Genel Bakış
       </button>
-      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold" data-view="contracts">
+      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold"
+        data-view="contracts">
         <i class="fa-solid fa-file-contract mr-2"></i>Sözleşmeler
       </button>
-      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold" data-view="projects" disabled>
-        <i class="fa-solid fa-diagram-project mr-2"></i>Projeler
-      </button>
-      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold" data-view="tasks" disabled>
-        <i class="fa-solid fa-list-check mr-2"></i>Görevler
-      </button>
-      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold" data-view="people" disabled>
-        <i class="fa-solid fa-users mr-2"></i>Personel
-      </button>
-      <button class="kky-nav-btn rounded-lg px-4 py-2 text-sm font-semibold" data-view="meetings" disabled>
-        <i class="fa-solid fa-calendar-days mr-2"></i>Toplantılar
-      </button>
-      <span class="ml-auto self-center text-xs text-blue-100">Kurumsal Yönetim Paneli</span>
+      <span class="ml-auto self-center text-xs text-blue-100">
+        Kurumsal Yönetim Paneli
+      </span>
     </div>
   `;
-
   header.insertAdjacentElement('afterend', nav);
 
+  // Dashboard ekranı
   const dashboard = document.createElement('section');
   dashboard.id = 'kkyDashboard';
 
@@ -161,200 +172,511 @@
           Yönetici Dashboard
         </h2>
         <p class="text-sm text-slate-500 mt-1">
-          Şube faaliyetlerinin güncel özeti
+          KKY Şube Müdürlüğü faaliyetlerinin genel görünümü
         </p>
       </div>
-      <div class="text-xs text-slate-500" id="kkyUpdatedAt">
-        Veriler yükleniyor…
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-      <div class="kky-card">
-        <div class="kky-label">Aktif Sözleşme</div>
-        <div class="kky-value" id="kkyActive">—</div>
-        <div class="kky-muted">Tamamlanmamış sözleşmeli işler</div>
-      </div>
-      <div class="kky-card">
-        <div class="kky-label">Tamamlanan İş</div>
-        <div class="kky-value" id="kkyCompleted">—</div>
-        <div class="kky-muted">Tamamlandı olarak işaretlenenler</div>
-      </div>
-      <div class="kky-card">
-        <div class="kky-label">Toplam Sözleşme Tutarı</div>
-        <div class="kky-value text-xl" id="kkyContractTotal">—</div>
-        <div class="kky-muted">Kayıtlı sözleşmelerin toplam bedeli</div>
-      </div>
-      <div class="kky-card">
-        <div class="kky-label">Ödenen Hakediş</div>
-        <div class="kky-value text-xl" id="kkyPaidTotal">—</div>
-        <div class="kky-muted">Kayıtlı hakedişlerin toplamı</div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-5">
-      <div class="kky-card xl:col-span-2">
-        <h3 class="kky-section-title mb-3">Sözleşme Durumu</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="kkyStatusSummary"></div>
-        <div class="text-xs text-slate-500 mt-3" id="kkyContractCount"></div>
-      </div>
-      <div class="kky-card">
-        <h3 class="kky-section-title mb-3">Takip Gerektiren İşlemler</h3>
-        <div class="space-y-3" id="kkyPendingSummary"></div>
-      </div>
-    </div>
-
-    <div class="kky-card mb-5">
-      <div class="flex items-center justify-between gap-3 mb-3">
-        <h3 class="kky-section-title">Yaklaşan Sözleşme Bitişleri</h3>
-        <button id="kkyGoContracts" class="text-sm font-semibold text-blue-800 hover:underline">
-          Tüm sözleşmeler
+      <div class="flex items-center gap-3">
+        <span class="text-xs text-slate-500" id="kkyUpdatedAt">
+          Veriler yükleniyor...
+        </span>
+        <button id="kkyRefresh" class="kky-refresh">
+          <i class="fa-solid fa-rotate mr-1"></i> Yenile
         </button>
       </div>
-      <div class="overflow-x-auto">
-        <table class="kky-table">
-          <thead>
-            <tr>
-              <th>İşin Adı</th>
-              <th>Yüklenici</th>
-              <th>Bitiş Tarihi</th>
-              <th>Kalan Süre</th>
-            </tr>
-          </thead>
-          <tbody id="kkyDeadlineRows"></tbody>
-        </table>
-      </div>
-      <p id="kkyNoDeadlines" class="hidden text-sm text-slate-500 py-5 text-center">
-        Yaklaşan bitiş tarihli aktif sözleşme bulunmuyor.
-      </p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div id="kkyConnectionError" class="hidden kky-error mb-5"></div>
+
+    <!-- Ana göstergeler -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 mb-5">
+
       <div class="kky-card">
-        <h3 class="font-bold text-slate-700">Proje Yönetimi</h3>
-        <p class="kky-muted">Proje modülü sonraki aşamada eklenecek.</p>
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Toplam Personel</div>
+            <div class="kky-value" id="kkyPersonnel">—</div>
+            <div class="kky-muted" id="kkyPersonnelSub">Aktif personel sayısı</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-users"></i>
+          </div>
+        </div>
       </div>
+
       <div class="kky-card">
-        <h3 class="font-bold text-slate-700">Görev Yönetimi</h3>
-        <p class="kky-muted">Görev, sorumlu ve termin takibi sonraki aşamada eklenecek.</p>
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Uygulama ve Sistemler</div>
+            <div class="kky-value" id="kkyApplications">—</div>
+            <div class="kky-muted">KKY kapsamındaki kayıtlı sistemler</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-laptop-code"></i>
+          </div>
+        </div>
       </div>
+
       <div class="kky-card">
-        <h3 class="font-bold text-slate-700">Toplantı Yönetimi</h3>
-        <p class="kky-muted">Toplantı gündemi ve karar takibi sonraki aşamada eklenecek.</p>
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Devam Eden Projeler</div>
+            <div class="kky-value" id="kkyProjects">—</div>
+            <div class="kky-muted" id="kkyProjectsSub">Proje durumu</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-diagram-project"></i>
+          </div>
+        </div>
+      </div>
+
+      <div class="kky-card">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Aktif Entegrasyonlar</div>
+            <div class="kky-value" id="kkyIntegrations">—</div>
+            <div class="kky-muted" id="kkyIntegrationsSub">Entegrasyon durumu</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-arrows-left-right"></i>
+          </div>
+        </div>
+      </div>
+
+      <div class="kky-card">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Açık Görevler</div>
+            <div class="kky-value" id="kkyTasks">—</div>
+            <div class="kky-muted" id="kkyTasksSub">Tamamlanmayı bekleyen görevler</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-list-check"></i>
+          </div>
+        </div>
+      </div>
+
+      <div class="kky-card">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="kky-label">Yaklaşan Toplantılar</div>
+            <div class="kky-value" id="kkyMeetings">—</div>
+            <div class="kky-muted">Gelecek tarihli toplantılar</div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center text-lg">
+            <i class="fa-solid fa-calendar-days"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Proje ve görev özetleri -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-5">
+
+      <div class="kky-card">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="kky-section-title">Proje Durumları</h3>
+          <span class="text-xs text-slate-500" id="kkyProjectTotal"></span>
+        </div>
+        <div class="grid grid-cols-3 gap-3" id="kkyProjectSummary">
+          <div class="text-sm text-slate-400">Veriler yükleniyor...</div>
+        </div>
+        <div class="mt-4 border-t border-slate-100 pt-3">
+          <h4 class="text-xs font-bold text-slate-600 mb-2">Son Eklenen Projeler</h4>
+          <div id="kkyProjectList" class="space-y-3 text-sm">
+            <span class="text-slate-400">Veriler yükleniyor...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="kky-card">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="kky-section-title">Görev Takibi</h3>
+          <span class="text-xs text-slate-500" id="kkyTaskTotal"></span>
+        </div>
+        <div class="grid grid-cols-3 gap-3" id="kkyTaskSummary"></div>
+        <div class="mt-4 border-t border-slate-100 pt-3">
+          <h4 class="text-xs font-bold text-slate-600 mb-2">Son Görevler</h4>
+          <div id="kkyTaskList" class="space-y-3 text-sm">
+            <span class="text-slate-400">Veriler yükleniyor...</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toplantılar ve hareketler -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+
+      <div class="kky-card">
+        <h3 class="kky-section-title mb-3">Yaklaşan Toplantılar</h3>
+        <div class="overflow-x-auto">
+          <table class="kky-table">
+            <thead>
+              <tr>
+                <th>Toplantı</th>
+                <th>Tarih</th>
+                <th>Katılımcılar</th>
+              </tr>
+            </thead>
+            <tbody id="kkyMeetingList"></tbody>
+          </table>
+        </div>
+        <p id="kkyMeetingEmpty" class="hidden text-sm text-slate-400 text-center py-4">
+          Yaklaşan toplantı bulunmuyor.
+        </p>
+      </div>
+
+      <div class="kky-card">
+        <h3 class="kky-section-title mb-3">Son Sistem Hareketleri</h3>
+        <div id="kkyActivityList" class="space-y-3">
+          <span class="text-sm text-slate-400">Veriler yükleniyor...</span>
+        </div>
       </div>
     </div>
   `;
 
   main.insertAdjacentElement('beforebegin', dashboard);
 
-  function money(n) {
-    return new Intl.NumberFormat('tr-TR', {
-      style: 'currency',
-      currency: 'TRY',
-      maximumFractionDigits: 0
-    }).format(Number(n) || 0);
+  // Yardımcı fonksiyonlar
+  function safeText(value) {
+    const div = document.createElement('div');
+    div.textContent = value == null ? '' : String(value);
+    return div.innerHTML;
   }
 
-  function dateLabel(value) {
+  function dateLabel(value, withTime = false) {
     if (!value) return '—';
-    const d = new Date(value + 'T00:00:00');
-    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('tr-TR');
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+
+    return date.toLocaleString('tr-TR', withTime
+      ? { dateStyle: 'short', timeStyle: 'short' }
+      : { dateStyle: 'short' });
   }
 
-  function renderDashboard() {
-    const list = Array.isArray(contracts) ? contracts : [];
-    const active = list.filter(x => !x.completed);
-    const completed = list.filter(x => x.completed);
+  function normalized(value) {
+    return String(value || '').trim().toLocaleLowerCase('tr-TR');
+  }
 
-    const contractTotal = list.reduce(
-      (s, x) => s + (Number(x.contractAmount) || 0), 0
-    );
+  function isCompleted(status) {
+    const s = normalized(status);
+    return s.includes('tamam') || s.includes('bitti') ||
+      s.includes('sonuçlandı') || s.includes('sonuclandi');
+  }
 
-    const paidTotal = list.reduce((s, x) =>
-      s + (Array.isArray(x.payments)
-        ? x.payments.reduce((a, p) => a + (Number(p.amount) || 0), 0)
-        : 0), 0
-    );
+  function isPending(status) {
+    const s = normalized(status);
+    return s.includes('bekle') || s.includes('plan') ||
+      s.includes('başlanmadı') || s.includes('baslanmadi');
+  }
 
-    document.getElementById('kkyActive').textContent = active.length;
-    document.getElementById('kkyCompleted').textContent = completed.length;
-    document.getElementById('kkyContractTotal').textContent = money(contractTotal);
-    document.getElementById('kkyPaidTotal').textContent = money(paidTotal);
-    document.getElementById('kkyContractCount').textContent = `${list.length} kayıt`;
-
-    const statusItems = [
-      ['Geçici kabul bekleyen', active.filter(x => x.tempAccept !== 'Evet').length],
-      ['Kesin kabul bekleyen', active.filter(x => x.finalAccept !== 'Evet').length],
-      ['İş bitirme belgesi bekleyen', active.filter(x => x.workCert !== 'Evet').length]
-    ];
-
-    document.getElementById('kkyStatusSummary').innerHTML =
-      statusItems.map(([label, count]) => `
-        <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
-          <div class="text-xs text-slate-500">${label}</div>
-          <div class="text-2xl font-bold text-slate-800 mt-1">${count}</div>
-        </div>
-      `).join('');
-
-    const guaranteePending = active.filter(x => x.guarantee !== 'Evet').length;
-    const controlPending = active.filter(x => x.controlOrg !== 'Evet').length;
-
-    document.getElementById('kkyPendingSummary').innerHTML = [
-      ['Kontrol teşkilatı bekleyen', controlPending],
-      ['Kesin teminat işlemi bekleyen', guaranteePending]
-    ].map(([label, count]) => `
-      <div class="flex justify-between items-center gap-2 border-b border-slate-100 pb-2">
-        <span class="text-sm text-slate-600">${label}</span>
-        <strong class="text-slate-800">${count}</strong>
+  function statusBox(label, value) {
+    return `
+      <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
+        <div class="text-xs text-slate-500">${label}</div>
+        <div class="text-2xl font-bold text-slate-800 mt-1">${value}</div>
       </div>
-    `).join('');
+    `;
+  }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+  function showReadError(tableName, error) {
+    console.error(`${tableName} tablosu okunamadı:`, error);
+    return { data: null, error };
+  }
 
-    const deadlines = active
-      .filter(x => x.endDate)
-      .map(x => {
-        const d = new Date(x.endDate + 'T00:00:00');
-        return {
-          ...x,
-          days: Math.ceil((d - today) / 86400000)
-        };
-      })
-      .filter(x => x.days >= 0)
-      .sort((a, b) => a.days - b.days)
-      .slice(0, 6);
+  async function readTable(tableName, columns, orderColumn, ascending) {
+    try {
+      let query = supabaseClient.from(tableName).select(columns);
 
-    document.getElementById('kkyDeadlineRows').innerHTML =
-      deadlines.map(x => `
+      if (orderColumn) {
+        query = query.order(orderColumn, { ascending: ascending === true });
+      }
+
+      const result = await query;
+      if (result.error) return showReadError(tableName, result.error);
+
+      return { data: result.data || [], error: null };
+    } catch (error) {
+      return showReadError(tableName, error);
+    }
+  }
+
+  function setMetric(id, result, value, subtitleId, subtitle) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = result.error ? '—' : value;
+
+    if (subtitleId) {
+      const sub = document.getElementById(subtitleId);
+      if (sub) sub.textContent = result.error
+        ? 'Veri alınamadı'
+        : subtitle;
+    }
+  }
+
+  // Dashboard verilerini yükle
+  async function loadDashboard() {
+    const refreshButton = document.getElementById('kkyRefresh');
+    refreshButton.disabled = true;
+    refreshButton.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Yükleniyor';
+
+    document.getElementById('kkyConnectionError').classList.add('hidden');
+
+    if (!supabaseClient) {
+      document.getElementById('kkyConnectionError').textContent =
+        'Supabase bağlantısı bulunamadı. Dashboard verileri yüklenemiyor.';
+      document.getElementById('kkyConnectionError').classList.remove('hidden');
+      refreshButton.disabled = false;
+      refreshButton.innerHTML =
+        '<i class="fa-solid fa-rotate mr-1"></i> Yenile';
+      return;
+    }
+
+    const results = await Promise.all([
+      readTable('personnel',
+        'id,full_name,title,unit,is_active,created_at',
+        'full_name', true),
+
+      readTable('applications',
+        'id,name,category,status,technology,created_at',
+        'name', true),
+
+      readTable('projects',
+        'id,name,description,responsible,status,progress,start_date,end_date,created_at',
+        'created_at', false),
+
+      readTable('integrations',
+        'id,name,source_system,target_system,institution,status,created_at',
+        'name', true),
+
+      readTable('tasks',
+        'id,title,description,responsible,priority,status,due_date,completed_at,created_at',
+        'created_at', false),
+
+      readTable('meetings',
+        'id,title,meeting_date,participants,agenda,decisions,created_at',
+        'meeting_date', true),
+
+      readTable('activity_logs',
+        'id,action,module,description,created_at',
+        'created_at', false)
+    ]);
+
+    const [
+      personnelResult,
+      applicationsResult,
+      projectsResult,
+      integrationsResult,
+      tasksResult,
+      meetingsResult,
+      activityResult
+    ] = results;
+
+    const personnel = personnelResult.data || [];
+    const applications = applicationsResult.data || [];
+    const projects = projectsResult.data || [];
+    const integrations = integrationsResult.data || [];
+    const tasks = tasksResult.data || [];
+    const meetings = meetingsResult.data || [];
+    const activities = activityResult.data || [];
+
+    // Personel
+    const activePersonnel = personnel.filter(p => p.is_active === true).length;
+
+    setMetric(
+      'kkyPersonnel',
+      personnelResult,
+      personnel.length,
+      'kkyPersonnelSub',
+      `${activePersonnel} aktif personel`
+    );
+
+    // Uygulama ve sistemler
+    setMetric(
+      'kkyApplications',
+      applicationsResult,
+      applications.length
+    );
+
+    // Projeler
+    const completedProjects = projects.filter(p => isCompleted(p.status)).length;
+    const pendingProjects = projects.filter(p => isPending(p.status)).length;
+    const ongoingProjects = projects.length - completedProjects - pendingProjects;
+
+    setMetric(
+      'kkyProjects',
+      projectsResult,
+      ongoingProjects,
+      'kkyProjectsSub',
+      `${pendingProjects} bekleyen · ${completedProjects} tamamlanan`
+    );
+
+    document.getElementById('kkyProjectTotal').textContent =
+      projectsResult.error ? '' : `${projects.length} toplam proje`;
+
+    document.getElementById('kkyProjectSummary').innerHTML =
+      projectsResult.error ? '<div class="text-sm text-amber-700">Proje verileri alınamadı.</div>' : [
+        statusBox('Devam Eden', ongoingProjects),
+        statusBox('Bekleyen', pendingProjects),
+        statusBox('Tamamlanan', completedProjects)
+      ].join('');
+
+    const recentProjects = projects.slice(0, 5);
+
+    document.getElementById('kkyProjectList').innerHTML =
+      projectsResult.error ? '' :
+      recentProjects.length
+        ? recentProjects.map(p => `
+            <div class="flex items-center justify-between gap-3 border-b border-slate-100 pb-2">
+              <div class="min-w-0">
+                <div class="font-semibold text-slate-700 truncate">${safeText(p.name)}</div>
+                <div class="text-xs text-slate-400">${safeText(p.responsible || 'Sorumlu belirtilmemiş')}</div>
+              </div>
+              <span class="kky-pill">${safeText(p.status || 'Durum yok')}</span>
+            </div>
+          `).join('')
+        : '<span class="text-slate-400">Henüz proje kaydı bulunmuyor.</span>';
+
+    // Entegrasyonlar
+    const activeIntegrations = integrations.filter(i => {
+      const s = normalized(i.status);
+      return s.includes('aktif') || s.includes('çalış') || s.includes('calis');
+    }).length;
+
+    const pendingIntegrations = integrations.filter(i => isPending(i.status)).length;
+
+    setMetric(
+      'kkyIntegrations',
+      integrationsResult,
+      activeIntegrations,
+      'kkyIntegrationsSub',
+      `${pendingIntegrations} bekleyen · ${integrations.length} toplam entegrasyon`
+    );
+
+    // Görevler
+    const completedTasks = tasks.filter(t => isCompleted(t.status)).length;
+    const pendingTasks = tasks.filter(t => isPending(t.status)).length;
+    const openTasks = tasks.length - completedTasks;
+
+    setMetric(
+      'kkyTasks',
+      tasksResult,
+      openTasks,
+      'kkyTasksSub',
+      `${pendingTasks} bekleyen · ${completedTasks} tamamlanan`
+    );
+
+    document.getElementById('kkyTaskTotal').textContent =
+      tasksResult.error ? '' : `${tasks.length} toplam görev`;
+
+    document.getElementById('kkyTaskSummary').innerHTML =
+      tasksResult.error ? '<div class="text-sm text-amber-700">Görev verileri alınamadı.</div>' : [
+        statusBox('Açık', openTasks),
+        statusBox('Bekleyen', pendingTasks),
+        statusBox('Tamamlanan', completedTasks)
+      ].join('');
+
+    const recentTasks = tasks.slice(0, 5);
+
+    document.getElementById('kkyTaskList').innerHTML =
+      tasksResult.error ? '' :
+      recentTasks.length
+        ? recentTasks.map(t => `
+            <div class="flex items-center justify-between gap-3 border-b border-slate-100 pb-2">
+              <div class="min-w-0">
+                <div class="font-semibold text-slate-700 truncate">${safeText(t.title)}</div>
+                <div class="text-xs text-slate-400">
+                  ${safeText(t.responsible || 'Sorumlu belirtilmemiş')}
+                  ${t.due_date ? ' · Termin: ' + dateLabel(t.due_date) : ''}
+                </div>
+              </div>
+              <span class="kky-pill">${safeText(t.status || 'Durum yok')}</span>
+            </div>
+          `).join('')
+        : '<span class="text-slate-400">Henüz görev kaydı bulunmuyor.</span>';
+
+    // Yaklaşan toplantılar
+    const now = new Date();
+    const upcomingMeetings = meetings
+      .filter(m => m.meeting_date && new Date(m.meeting_date) >= now)
+      .sort((a, b) => new Date(a.meeting_date) - new Date(b.meeting_date))
+      .slice(0, 5);
+
+    setMetric(
+      'kkyMeetings',
+      meetingsResult,
+      upcomingMeetings.length
+    );
+
+    document.getElementById('kkyMeetingList').innerHTML =
+      meetingsResult.error ? '' :
+      upcomingMeetings.map(m => `
         <tr>
-          <td class="font-semibold">${escapeHtml(x.name)}</td>
-          <td>${escapeHtml(x.contractor || '—')}</td>
-          <td>${dateLabel(x.endDate)}</td>
-          <td>
-            <span class="kky-pill">
-              ${x.days === 0 ? 'Bugün' : x.days + ' gün'}
-            </span>
-          </td>
+          <td class="font-semibold">${safeText(m.title)}</td>
+          <td>${dateLabel(m.meeting_date, true)}</td>
+          <td>${safeText(m.participants || '—')}</td>
         </tr>
       `).join('');
 
-    document.getElementById('kkyNoDeadlines')
-      .classList.toggle('hidden', deadlines.length > 0);
+    document.getElementById('kkyMeetingEmpty').classList.toggle(
+      'hidden',
+      meetingsResult.error || upcomingMeetings.length > 0
+    );
+
+    // Son sistem hareketleri
+    const recentActivities = activities.slice(0, 7);
+
+    document.getElementById('kkyActivityList').innerHTML =
+      activityResult.error ? '<span class="text-sm text-amber-700">Hareket kayıtları alınamadı.</span>' :
+      recentActivities.length
+        ? recentActivities.map(a => `
+            <div class="flex gap-3 border-b border-slate-100 pb-3">
+              <div class="w-8 h-8 shrink-0 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+                <i class="fa-solid fa-clock-rotate-left text-xs"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="text-sm font-semibold text-slate-700">
+                  ${safeText(a.action || 'İşlem')}
+                  ${a.module ? ' · ' + safeText(a.module) : ''}
+                </div>
+                <div class="text-xs text-slate-500 mt-1">
+                  ${safeText(a.description || '')}
+                </div>
+                <div class="text-xs text-slate-400 mt-1">
+                  ${dateLabel(a.created_at, true)}
+                </div>
+              </div>
+            </div>
+          `).join('')
+        : '<span class="text-sm text-slate-400">Henüz sistem hareketi kaydedilmemiş.</span>';
+
+    // Okuma hatası olan tabloları bildir
+    const failedTables = results
+      .map((r, index) => r.error
+        ? ['Personel', 'Uygulamalar', 'Projeler', 'Entegrasyonlar',
+           'Görevler', 'Toplantılar', 'Sistem hareketleri'][index]
+        : null)
+      .filter(Boolean);
+
+    if (failedTables.length) {
+      const errorBox = document.getElementById('kkyConnectionError');
+      errorBox.textContent =
+        `Bazı veriler okunamadı: ${failedTables.join(', ')}. Supabase tablo izinlerini (RLS) kontrol etmeliyiz.`;
+      errorBox.classList.remove('hidden');
+    }
 
     document.getElementById('kkyUpdatedAt').textContent =
       'Son güncelleme: ' + new Date().toLocaleString('tr-TR');
+
+    refreshButton.disabled = false;
+    refreshButton.innerHTML =
+      '<i class="fa-solid fa-rotate mr-1"></i> Yenile';
   }
 
-  const originalRenderTable = renderTable;
-
-  renderTable = function () {
-    originalRenderTable();
-    renderDashboard();
-  };
-
+  // Ekran geçişleri
   function showView(view) {
     const isContracts = view === 'contracts';
+
     dashboard.classList.toggle('hidden', isContracts);
     main.classList.toggle('hidden', !isContracts);
 
@@ -365,20 +687,30 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  nav.addEventListener('click', e => {
-    const btn = e.target.closest('[data-view]');
-    if (!btn || btn.disabled) return;
+  nav.addEventListener('click', event => {
+    const btn = event.target.closest('[data-view]');
+    if (!btn) return;
     showView(btn.dataset.view);
   });
 
-  document.getElementById('kkyGoContracts')
-    .addEventListener('click', () => showView('contracts'));
+  document.getElementById('kkyRefresh')
+    .addEventListener('click', loadDashboard);
 
   const addButton = document.getElementById('btnAddNew');
   if (addButton) {
     addButton.addEventListener('click', () => showView('contracts'));
   }
 
-  renderDashboard();
+  // Sözleşme modülündeki yenileme sonrasında Dashboard'u da güncelle.
+  const originalRenderTable = renderTable;
+  renderTable = function () {
+    originalRenderTable();
+    if (!dashboard.classList.contains('hidden')) {
+      loadDashboard();
+    }
+  };
+
   showView('dashboard');
+  loadDashboard();
+
 })();
