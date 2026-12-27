@@ -274,6 +274,11 @@
             </div>
 
       <!-- Sözleşmeli İşler -->
+   
+    </div>
+    <!-- Sözleşmeli İşler Özeti -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+
       <div class="kky-card cursor-pointer hover:shadow-md transition"
            id="kkyContractsCard">
         <div class="flex justify-between items-start">
@@ -303,7 +308,6 @@
       </div>
 
     </div>
-
     <!-- Proje ve görev özetleri -->
     </div>
 
