@@ -871,7 +871,298 @@
     refreshButton.innerHTML =
       '<i class="fa-solid fa-rotate mr-1"></i> Yenile';
   }
+  // Personel Yönetimi işlemleri
+  let personnelCache = [];
 
+  const personnelModules = [
+    'FKYS', 'İKYS', 'ABYS', 'AVYS',
+    'PYS', 'MSKYS', 'YBS', 'İYBS', 'Diğer'
+  ];
+
+  function renderPersonnel() {
+    const search = normalized(
+      document.getElementById('personnelSearch').value
+    );
+    const moduleFilter =
+      document.getElementById('personnelModuleFilter').value;
+
+    const filtered = personnelCache.filter(p => {
+      const matchesSearch =
+        normalized(p.full_name).includes(search) ||
+        normalized(p.title).includes(search);
+
+      const matchesModule =
+        !moduleFilter || p.module === moduleFilter;
+
+      return matchesSearch && matchesModule;
+    });
+
+    document.getElementById('personnelTotal').textContent =
+      personnelCache.length;
+
+    document.getElementById('personnelActive').textContent =
+      personnelCache.filter(p => p.is_active === true).length;
+
+    document.getElementById('personnelPassive').textContent =
+      personnelCache.filter(p => p.is_active !== true).length;
+
+    document.getElementById('personnelListCount').textContent =
+      `${filtered.length} kayıt gösteriliyor`;
+
+    const tbody = document.getElementById('personnelTableBody');
+
+    if (!filtered.length) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" class="text-center text-slate-400 py-8">
+            Personel kaydı bulunamadı.
+          </td>
+        </tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(p => `
+      <tr>
+        <td>
+          <button type="button"
+            class="personnel-detail-btn font-semibold text-blue-800 hover:underline text-left"
+            data-id="${safeText(p.id)}">
+            ${safeText(p.full_name)}
+          </button>
+        </td>
+        <td>${safeText(p.title || '—')}</td>
+        <td><span class="kky-pill">${safeText(p.module || 'Belirtilmemiş')}</span></td>
+        <td>${safeText(p.email || '—')}</td>
+        <td>
+          <span class="kky-pill ${p.is_active === true
+            ? 'bg-emerald-50 text-emerald-700'
+            : 'bg-slate-100 text-slate-500'}">
+            ${p.is_active === true ? 'Aktif' : 'Pasif'}
+          </span>
+        </td>
+        <td>
+          <div class="flex items-center gap-2">
+            <button type="button"
+              class="personnel-edit-btn text-blue-700 hover:text-blue-900"
+              data-id="${safeText(p.id)}" title="Düzenle">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+            <button type="button"
+              class="personnel-delete-btn text-red-600 hover:text-red-800"
+              data-id="${safeText(p.id)}" title="Sil">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  async function loadPersonnel() {
+    const result = await readTable(
+      'personnel',
+      'id,full_name,title,module,email,phone,is_active,created_at',
+      'full_name',
+      true
+    );
+
+    if (result.error) {
+      document.getElementById('personnelTableBody').innerHTML = `
+        <tr><td colspan="6" class="text-center text-amber-700 py-6">
+          Personel verileri alınamadı. Supabase tablo izinlerini kontrol etmeliyiz.
+        </td></tr>`;
+      return;
+    }
+
+    personnelCache = result.data || [];
+    renderPersonnel();
+  }
+
+  function closePersonnelModal() {
+    personnelModal.classList.add('hidden');
+    personnelModal.classList.remove('flex');
+  }
+
+  function openPersonnelModal(person = null) {
+    document.getElementById('personnelForm').reset();
+    document.getElementById('personnelId').value = person?.id || '';
+    document.getElementById('personnelName').value = person?.full_name || '';
+    document.getElementById('personnelTitle').value = person?.title || '';
+    document.getElementById('personnelModule').value = person?.module || '';
+    document.getElementById('personnelEmail').value = person?.email || '';
+    document.getElementById('personnelPhone').value = person?.phone || '';
+    document.getElementById('personnelIsActive').checked =
+      person ? person.is_active === true : true;
+
+    document.getElementById('personnelModalTitle').textContent =
+      person ? 'Personel Bilgilerini Düzenle' : 'Yeni Personel Ekle';
+
+    document.getElementById('personnelFormError').classList.add('hidden');
+
+    personnelModal.classList.remove('hidden');
+    personnelModal.classList.add('flex');
+  }
+
+  function closePersonnelDetail() {
+    personnelDetailModal.classList.add('hidden');
+    personnelDetailModal.classList.remove('flex');
+  }
+
+  function openPersonnelDetail(person) {
+    document.getElementById('personnelDetailContent').innerHTML = `
+      <div class="flex items-center gap-4 mb-5">
+        <div class="w-14 h-14 rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center text-2xl">
+          <i class="fa-solid fa-user"></i>
+        </div>
+        <div>
+          <h4 class="text-xl font-bold text-slate-800">${safeText(person.full_name)}</h4>
+          <p class="text-sm text-slate-500">${safeText(person.title || 'Unvan belirtilmemiş')}</p>
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        <div class="flex justify-between border-b pb-2 gap-3">
+          <span class="text-sm text-slate-500">Modül</span>
+          <strong class="text-sm text-slate-800">${safeText(person.module || 'Belirtilmemiş')}</strong>
+        </div>
+        <div class="flex justify-between border-b pb-2 gap-3">
+          <span class="text-sm text-slate-500">E-posta</span>
+          <span class="text-sm text-slate-800 break-all">${safeText(person.email || '—')}</span>
+        </div>
+        <div class="flex justify-between border-b pb-2 gap-3">
+          <span class="text-sm text-slate-500">Telefon</span>
+          <span class="text-sm text-slate-800">${safeText(person.phone || '—')}</span>
+        </div>
+        <div class="flex justify-between gap-3">
+          <span class="text-sm text-slate-500">Durum</span>
+          <span class="kky-pill ${person.is_active === true
+            ? 'bg-emerald-50 text-emerald-700'
+            : 'bg-slate-100 text-slate-500'}">
+            ${person.is_active === true ? 'Aktif' : 'Pasif'}
+          </span>
+        </div>
+      </div>
+
+      <div class="flex justify-end mt-6">
+        <button type="button" id="personnelDetailEdit"
+          class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-4 py-2 text-sm font-semibold">
+          <i class="fa-solid fa-pen mr-2"></i>Düzenle
+        </button>
+      </div>
+    `;
+
+    personnelDetailModal.classList.remove('hidden');
+    personnelDetailModal.classList.add('flex');
+
+    document.getElementById('personnelDetailEdit').onclick = () => {
+      closePersonnelDetail();
+      openPersonnelModal(person);
+    };
+  }
+
+  document.getElementById('kkyAddPersonnel').addEventListener('click', () => {
+    openPersonnelModal();
+  });
+
+  document.getElementById('personnelModalClose')
+    .addEventListener('click', closePersonnelModal);
+
+  document.getElementById('personnelCancel')
+    .addEventListener('click', closePersonnelModal);
+
+  document.getElementById('personnelDetailClose')
+    .addEventListener('click', closePersonnelDetail);
+
+  document.getElementById('personnelSearch')
+    .addEventListener('input', renderPersonnel);
+
+  document.getElementById('personnelModuleFilter')
+    .addEventListener('change', renderPersonnel);
+
+  document.getElementById('personnelForm')
+    .addEventListener('submit', async event => {
+      event.preventDefault();
+
+      const saveButton = document.getElementById('personnelSave');
+      const errorBox = document.getElementById('personnelFormError');
+
+      const id = document.getElementById('personnelId').value;
+
+      const record = {
+        full_name: document.getElementById('personnelName').value.trim(),
+        title: document.getElementById('personnelTitle').value.trim() || null,
+        module: document.getElementById('personnelModule').value || null,
+        email: document.getElementById('personnelEmail').value.trim() || null,
+        phone: document.getElementById('personnelPhone').value.trim() || null,
+        is_active: document.getElementById('personnelIsActive').checked
+      };
+
+      if (!record.full_name) return;
+
+      saveButton.disabled = true;
+      saveButton.textContent = 'Kaydediliyor...';
+      errorBox.classList.add('hidden');
+
+      try {
+        const result = id
+          ? await supabaseClient.from('personnel').update(record).eq('id', id)
+          : await supabaseClient.from('personnel').insert([record]);
+
+        if (result.error) throw result.error;
+
+        closePersonnelModal();
+        await loadPersonnel();
+        await loadDashboard();
+
+      } catch (error) {
+        console.error('Personel kaydedilemedi:', error);
+        errorBox.textContent =
+          error.message || 'Kayıt sırasında bir hata oluştu.';
+        errorBox.classList.remove('hidden');
+      } finally {
+        saveButton.disabled = false;
+        saveButton.textContent = 'Kaydet';
+      }
+    });
+
+  document.getElementById('personnelTableBody')
+    .addEventListener('click', async event => {
+      const detailButton = event.target.closest('.personnel-detail-btn');
+      const editButton = event.target.closest('.personnel-edit-btn');
+      const deleteButton = event.target.closest('.personnel-delete-btn');
+
+      if (detailButton) {
+        const person = personnelCache.find(p => p.id === detailButton.dataset.id);
+        if (person) openPersonnelDetail(person);
+      }
+
+      if (editButton) {
+        const person = personnelCache.find(p => p.id === editButton.dataset.id);
+        if (person) openPersonnelModal(person);
+      }
+
+      if (deleteButton) {
+        const person = personnelCache.find(p => p.id === deleteButton.dataset.id);
+        if (!person) return;
+
+        if (!confirm(`${person.full_name} isimli personel kaydını silmek istediğinize emin misiniz?`)) {
+          return;
+        }
+
+        const result = await supabaseClient
+          .from('personnel')
+          .delete()
+          .eq('id', person.id);
+
+        if (result.error) {
+          alert('Personel silinemedi: ' + result.error.message);
+          return;
+        }
+
+        await loadPersonnel();
+        await loadDashboard();
+      }
+    });
   // Ekran geçişleri
   function showView(view) {
     const isContracts = view === 'contracts';
