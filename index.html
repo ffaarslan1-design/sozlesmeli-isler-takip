@@ -1485,7 +1485,140 @@ create policy "dev_all_access" on public.sozlesmeli_isler
             renderTable();
         });
 
-        loadContracts(true);
+       
+// ================= KULLANICI OTURUM YÖNETİMİ =================
+
+let currentUser = null;
+let currentUserRole = null;
+let dashboardScriptLoaded = false;
+
+const loginScreen = document.getElementById('loginScreen');
+const loginForm = document.getElementById('loginForm');
+const loginError = document.getElementById('loginError');
+const btnLogin = document.getElementById('btnLogin');
+
+function showLoginError(message) {
+    loginError.textContent = message;
+    loginError.classList.remove('hidden');
+}
+
+async function openAuthenticatedApp(user) {
+    currentUser = user;
+
+    // Kullanıcının profilini ve yetkisini kontrol et.
+    const { data: profile, error } = await supabaseClient
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', user.id)
+        .single();
+
+    if (error || !profile) {
+        showLoginError(
+            'Kullanıcı profili bulunamadı veya profil bilgileri okunamadı. Yöneticiyle iletişime geçin.'
+        );
+        await supabaseClient.auth.signOut();
+        return;
+    }
+
+    const allowedRoles = ['admin', 'editor', 'viewer'];
+
+    if (!allowedRoles.includes(profile.role)) {
+        showLoginError('Bu panele erişim yetkiniz bulunmuyor.');
+        await supabaseClient.auth.signOut();
+        return;
+    }
+
+    currentUserRole = profile.role;
+
+    // Giriş ekranını kapat.
+    loginScreen.classList.add('hidden');
+
+    // Mevcut sözleşmeler modülünü yükle.
+    await loadContracts(true);
+
+    // KKY yönetim panelini yalnızca bir kez yükle.
+    if (!dashboardScriptLoaded) {
+        const script = document.createElement('script');
+        script.src = './kky-dashboard.js';
+
+        script.onload = function () {
+            dashboardScriptLoaded = true;
+        };
+
+        script.onerror = function () {
+            alert('KKY yönetim paneli dosyası yüklenemedi.');
+        };
+
+        document.body.appendChild(script);
+    }
+}
+
+// Giriş formu
+loginForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+
+    loginError.classList.add('hidden');
+    btnLogin.disabled = true;
+    btnLogin.textContent = 'Giriş yapılıyor...';
+
+    if (!initSupabaseClient()) {
+        showLoginError('Supabase bağlantısı kurulamadı.');
+        btnLogin.disabled = false;
+        btnLogin.textContent = 'Giriş Yap';
+        return;
+    }
+
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+
+    const { data, error } = await supabaseClient.auth.signInWithPassword({
+        email: email,
+        password: password
+    });
+
+    if (error) {
+        showLoginError('Giriş başarısız: E-posta veya şifre hatalı.');
+        btnLogin.disabled = false;
+        btnLogin.textContent = 'Giriş Yap';
+        return;
+    }
+
+    await openAuthenticatedApp(data.user);
+
+    btnLogin.disabled = false;
+    btnLogin.textContent = 'Giriş Yap';
+});
+
+// Uygulama başlangıcı: kayıtlı oturumu kontrol et.
+async function startApplication() {
+    if (!initSupabaseClient()) {
+        showLoginError('Supabase bağlantı ayarları kontrol edilmeli.');
+        return;
+    }
+
+    const { data, error } = await supabaseClient.auth.getSession();
+
+    if (error) {
+        showLoginError('Oturum bilgisi alınamadı. Yeniden giriş yapın.');
+        return;
+    }
+
+    if (data.session) {
+        await openAuthenticatedApp(data.session.user);
+    }
+}
+
+// Oturum kapatılırsa giriş ekranını tekrar göster.
+supabaseClient.auth.onAuthStateChange(function (event) {
+    if (event === 'SIGNED_OUT') {
+        currentUser = null;
+        currentUserRole = null;
+        loginScreen.classList.remove('hidden');
+    }
+});
+
+startApplication();
+
     </script>
 
     <script src="./kky-dashboard.js"></script>
