@@ -10,10 +10,8 @@
   function parseDate(val) {
     if (!val) return null;
     const s = String(val).trim();
-    const trMatch = s.match(/^(\d{2})[./](\d{2})[./](\d{4})$/);
-    if (trMatch) {
-      return new Date(Number(trMatch[3]), Number(trMatch[2]) - 1, Number(trMatch[1]));
-    }
+    const tr = s.match(/^(\d{2})[./](\d{2})[./](\d{4})$/);
+    if (tr) return new Date(Number(tr[3]), Number(tr[2]) - 1, Number(tr[1]));
     const d = new Date(s);
     return isNaN(d.getTime()) ? null : d;
   }
@@ -42,32 +40,34 @@
     };
   }
 
-  function getContractsFromApi() {
-    const api = window.KKYContracts;
-    if (!api) return [];
-    const candidates = [
-      api.getAll?.(),
-      api.getItems?.(),
-      api.list,
-      api.items,
-      api.contracts,
-      api.state?.contracts
-    ];
-    const found = candidates.find((v) => Array.isArray(v) && v.length > 0);
-    return found || [];
-  }
-
   function getContractsFromDom() {
-    const rows = [...document.querySelectorAll('#contractsTableSection tbody tr')];
-    return rows
+    const section = document.getElementById('contractsTableSection');
+    if (!section) return [];
+
+    const headers = [...section.querySelectorAll('thead th')].map((th) =>
+      th.textContent.trim().toLocaleLowerCase('tr-TR')
+    );
+    const findIdx = (patterns) => headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+
+    let nameIdx = findIdx(['işin adı', 'sözleşme', 'proje', 'ad', 'konu']);
+    const endIdx = findIdx(['bitiş', 'son tarih', 'süre sonu']);
+    const progressIdx = findIdx(['hakediş', 'ödeme', 'ilerleme']);
+
+    return [...section.querySelectorAll('tbody tr')]
       .map((tr) => {
         const tds = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
-        if (tds.length < 2) return null;
+        if (!tds.length) return null;
+
+        if (nameIdx < 0) {
+          const fallback = tds.findIndex((t, i) => t && !/^\d+$/.test(t) && i > 0);
+          nameIdx = fallback >= 0 ? fallback : 0;
+        }
+
         const dates = tds.filter((t) => /\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4}/.test(t));
         return {
-          name: tds[0],
-          end_date: dates[0] || null,
-          last_progress_date: dates[dates.length - 1] || '-'
+          name: tds[nameIdx] || tds[1] || tds[0] || '-',
+          end_date: (endIdx >= 0 ? tds[endIdx] : null) || dates[0] || null,
+          last_progress_date: (progressIdx >= 0 ? tds[progressIdx] : null) || dates[dates.length - 1] || '-'
         };
       })
       .filter(Boolean);
@@ -77,9 +77,7 @@
     const body = document.getElementById('overviewContractsBody');
     if (!body) return;
 
-    let list = getContractsFromApi();
-    if (!list.length) list = getContractsFromDom();
-
+    const list = getContractsFromDom();
     if (!list.length) {
       body.innerHTML = '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
       return;
@@ -88,24 +86,14 @@
     body.innerHTML = list
       .slice(0, 8)
       .map((c) => {
-        const name = c.name || c.title || c.work_name || c.contract_name || '-';
-        const endDate = c.end_date || c.expiry_date || c.finish_date || null;
-        const lastProgressDate =
-          c.last_progress_date ||
-          c.last_payment_date ||
-          c.last_hakedis_date ||
-          c.updated_at ||
-          null;
-
-        const rem = remainingLabel(endDate);
-
+        const rem = remainingLabel(c.end_date);
         return `
           <tr class="hover:bg-slate-50">
-            <td class="py-2.5 px-3 font-medium text-slate-900">${esc(name)}</td>
+            <td class="py-2.5 px-3 font-medium text-slate-900">${esc(c.name)}</td>
             <td class="py-2.5 px-3 whitespace-nowrap">
               <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full ${rem.cls}">${esc(rem.text)}</span>
             </td>
-            <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${esc(formatDateTR(lastProgressDate))}</td>
+            <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${esc(formatDateTR(c.last_progress_date))}</td>
           </tr>
         `;
       })
@@ -115,8 +103,7 @@
   function observeContractsTable() {
     const target = document.querySelector('#contractsTableSection tbody');
     if (!target) return;
-    const observer = new MutationObserver(() => render());
-    observer.observe(target, { childList: true, subtree: true });
+    new MutationObserver(() => render()).observe(target, { childList: true, subtree: true });
   }
 
   document.addEventListener('click', (e) => {
@@ -126,15 +113,6 @@
       document.getElementById('contractsTableSection')?.classList.remove('hidden');
     }
   });
-
-  if (window.KKYDashboard?.refresh) {
-    const origRefresh = window.KKYDashboard.refresh.bind(window.KKYDashboard);
-    window.KKYDashboard.refresh = (...args) => {
-      const out = origRefresh(...args);
-      render();
-      return out;
-    };
-  }
 
   window.KKYBus?.on?.('data:loaded', (p) => {
     if (!p?.module || p.module === 'contracts') render();
