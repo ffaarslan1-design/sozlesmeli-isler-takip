@@ -2,6 +2,25 @@
   'use strict';
 
   const SCHEMAS = {
+    personnel: {
+      title: 'Personel',
+      subtitle: 'Şube personeli ve görev bilgileri',
+      columns: ['Ad Soyad', 'Unvan / Görev', 'E-posta', 'Telefon', 'Durum', 'İşlemler'],
+      fields: [
+        { key: 'full_name', label: 'Ad Soyad *', type: 'text', required: true },
+        { key: 'title', label: 'Unvan / Görev', type: 'text' },
+        { key: 'email', label: 'E-posta', type: 'text' },
+        { key: 'phone', label: 'Telefon', type: 'text' },
+        { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'İzinli', 'Pasif'] }
+      ],
+      rowCells: (r) => [
+        esc(r.full_name || r.name || '-'),
+        esc(r.title || r.role || '-'),
+        esc(r.email || '-'),
+        esc(r.phone || '-'),
+        statusBadge(r.status || 'Aktif')
+      ]
+    },
     applications: {
       title: 'Uygulama ve Sistemler',
       subtitle: 'KKY kapsamındaki kayıtlı uygulamalar ve servisler',
@@ -145,12 +164,15 @@
     const s = String(status || '').toLocaleLowerCase('tr-TR');
     let cls = 'bg-indigo-50 text-indigo-700';
     if (s.includes('tamam') || s === 'aktif') cls = 'bg-emerald-50 text-emerald-700';
-    else if (s.includes('bekle') || s.includes('bakım') || s.includes('test')) cls = 'bg-amber-50 text-amber-700';
+    else if (s.includes('bekle') || s.includes('bakım') || s.includes('test') || s.includes('izin')) cls = 'bg-amber-50 text-amber-700';
     else if (s.includes('sorun') || s.includes('pasif')) cls = 'bg-rose-50 text-rose-700';
     return `<span class="px-2.5 py-1 text-xs font-semibold rounded-full ${cls}">${esc(status)}</span>`;
   }
 
   function getRows(mod) {
+    if (mod === 'personnel') {
+      return window.KKYPersonnel?.getAll?.() || window.KKYModules?.getItems?.('personnel') || [];
+    }
     return window.KKYModules?.getItems?.(mod) || [];
   }
 
@@ -211,17 +233,9 @@
   function showOverview() {
     currentModule = null;
     document.getElementById('moduleWorkspace')?.classList.add('hidden');
-
-    document.querySelectorAll('[data-overview-section]').forEach((sec) => {
-      sec.classList.remove('hidden');
-    });
-
-    // Mevcut ana dashboard / sözleşme kutularını (header ve sekme çubuğu hariç) görünür yap
-    document.querySelectorAll('main > section').forEach((sec) => {
-      if (sec.id !== 'moduleWorkspace' && sec.dataset.managedByModule !== '1') {
-        sec.classList.remove('hidden');
-      }
-    });
+    document.getElementById('contractsStatsSection')?.classList.add('hidden');
+    document.getElementById('contractsTableSection')?.classList.add('hidden');
+    document.getElementById('kkyOverviewSection')?.classList.remove('hidden');
 
     syncTabStyles('overview');
     window.KKYDashboard?.refresh?.({ source: 'overview' });
@@ -236,12 +250,9 @@
     currentModule = mod;
     const schema = SCHEMAS[mod];
 
-    document.querySelectorAll('main > section').forEach((sec) => {
-      if (sec.id !== 'moduleWorkspace' && sec.id !== 'fallbackBanner') {
-        sec.dataset.managedByModule = '1';
-        sec.classList.add('hidden');
-      }
-    });
+    document.getElementById('kkyOverviewSection')?.classList.add('hidden');
+    document.getElementById('contractsStatsSection')?.classList.add('hidden');
+    document.getElementById('contractsTableSection')?.classList.add('hidden');
 
     const ws = document.getElementById('moduleWorkspace');
     ws?.classList.remove('hidden');
@@ -333,18 +344,17 @@
   document.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-module-tab]');
     if (tabBtn) {
-      showModule(tabBtn.dataset.moduleTab);
+      const mod = tabBtn.dataset.moduleTab;
+      if (mod === 'overview') showOverview();
+      else if (SCHEMAS[mod]) showModule(mod);
       return;
     }
 
     const dashCard = e.target.closest('[data-dashboard-nav]');
     if (dashCard) {
       const target = dashCard.dataset.dashboardNav;
-      if (SCHEMAS[target]) {
-        showModule(target);
-      } else if (target === 'overview') {
-        showOverview();
-      }
+      if (target === 'overview') showOverview();
+      else if (SCHEMAS[target]) showModule(target);
       return;
     }
 
