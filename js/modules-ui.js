@@ -5,10 +5,12 @@
     personnel: {
       title: 'Personel',
       subtitle: 'Şube personeli ve görev bilgileri',
-      columns: ['Ad Soyad', 'Unvan / Görev', 'E-posta', 'Telefon', 'Durum', 'İşlemler'],
+      columns: ['Ad Soyad', 'Unvan / Görev', 'Birim', 'Modül', 'E-posta', 'Telefon', 'Durum', 'İşlemler'],
       fields: [
         { key: 'full_name', label: 'Ad Soyad *', type: 'text', required: true },
         { key: 'title', label: 'Unvan / Görev', type: 'text' },
+        { key: 'unit', label: 'Birim', type: 'text' },
+        { key: 'module', label: 'Modül', type: 'text' },
         { key: 'email', label: 'E-posta', type: 'text' },
         { key: 'phone', label: 'Telefon', type: 'text' },
         { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'İzinli', 'Pasif'] }
@@ -16,31 +18,11 @@
       rowCells: (r) => [
         esc(r.full_name || r.name || '-'),
         esc(r.title || r.role || '-'),
+        esc(r.unit || '-'),
+        esc(r.module || '-'),
         esc(r.email || '-'),
         esc(r.phone || '-'),
-        statusBadge(r.status || 'Aktif')
-      ]
-    },
-    applications: {
-      title: 'Uygulama ve Sistemler',
-      subtitle: 'KKY kapsamındaki kayıtlı uygulamalar ve servisler',
-      columns: ['Uygulama', 'Kategori', 'Teknik Sorumlu', 'Durum', 'Canlıya Geçiş', 'İşlemler'],
-      fields: [
-        { key: 'name', label: 'Uygulama Adı *', type: 'text', required: true },
-        { key: 'category', label: 'Kategori', type: 'text' },
-        { key: 'technical_responsible', label: 'Teknik Sorumlu', type: 'text' },
-        { key: 'business_owner', label: 'İş Birimi / Sahibi', type: 'text' },
-        { key: 'technology', label: 'Teknoloji', type: 'text' },
-        { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'Bakımda', 'Geliştirmede', 'Pasif'] },
-        { key: 'go_live_date', label: 'Canlıya Geçiş Tarihi', type: 'date' },
-        { key: 'description', label: 'Açıklama', type: 'textarea' }
-      ],
-      rowCells: (r) => [
-        esc(r.name || '-'),
-        esc(r.category || '-'),
-        esc(r.technical_responsible || '-'),
-        statusBadge(r.status || 'Aktif'),
-        esc(formatDate(r.go_live_date))
+        statusBadge(r.status || (r.is_active === false ? 'Pasif' : 'Aktif'))
       ]
     },
     projects: {
