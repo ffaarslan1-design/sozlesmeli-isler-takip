@@ -31,13 +31,13 @@
     const s = String(val).trim();
     if (!s || s === '-') return null;
 
-    const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const ymd = s.match(/(\d{4})-(\d{2})-(\d{2})/);
     if (ymd) {
       const d = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
       return isNaN(d.getTime()) ? null : d;
     }
 
-    const tr = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+    const tr = s.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
     if (tr) {
       const d = new Date(Number(tr[3]), Number(tr[2]) - 1, Number(tr[1]));
       return isNaN(d.getTime()) ? null : d;
@@ -158,35 +158,43 @@
 
   function saveCaches() {
     try {
-      const payObj = Object.fromEntries(
-        [...modalCache.entries()].map(([k, v]) => [
-          k,
-          {
-            latestDateYMD: v.latestDate ? toYMD(v.latestDate) : null,
-            latestAmount: v.latestAmount ?? null,
-            totalAmount: v.totalAmount || 0,
-            count: v.count || 0
-          }
-        ])
+      localStorage.setItem(
+        MODAL_CACHE_KEY,
+        JSON.stringify(
+          Object.fromEntries(
+            [...modalCache.entries()].map(([k, v]) => [
+              k,
+              {
+                latestDateYMD: v.latestDate ? toYMD(v.latestDate) : null,
+                latestAmount: v.latestAmount ?? null,
+                totalAmount: v.totalAmount || 0,
+                count: v.count || 0
+              }
+            ])
+          )
+        )
       );
-      localStorage.setItem(MODAL_CACHE_KEY, JSON.stringify(payObj));
     } catch (_) {}
 
     try {
-      const metaObj = Object.fromEntries(
-        [...metaCache.entries()].map(([k, v]) => [
-          k,
-          {
-            startYMD: v.startDate ? toYMD(v.startDate) : null,
-            endYMD: v.endDate ? toYMD(v.endDate) : null,
-            duration: v.duration || '',
-            contractor: v.contractor || '',
-            contractAmount: v.contractAmount || 0,
-            orderNo: v.orderNo || 0
-          }
-        ])
+      localStorage.setItem(
+        META_CACHE_KEY,
+        JSON.stringify(
+          Object.fromEntries(
+            [...metaCache.entries()].map(([k, v]) => [
+              k,
+              {
+                startYMD: v.startDate ? toYMD(v.startDate) : null,
+                endYMD: v.endDate ? toYMD(v.endDate) : null,
+                duration: v.duration || '',
+                contractor: v.contractor || '',
+                contractAmount: v.contractAmount || 0,
+                orderNo: v.orderNo || 0
+              }
+            ])
+          )
+        )
       );
-      localStorage.setItem(META_CACHE_KEY, JSON.stringify(metaObj));
     } catch (_) {}
   }
 
@@ -216,13 +224,10 @@
     return [];
   }
 
-  function extractDatesFromRowText(tds) {
-    const found = [];
-    tds.forEach((td, idx) => {
-      const d = parseDate((td?.textContent || '').trim());
-      if (d) found.push({ idx, date: d });
-    });
-    return found;
+  function extractDatesFromText(text) {
+    const s = String(text || '');
+    const matches = [...s.matchAll(/(\d{4}-\d{2}-\d{2}|\d{2}[./-]\d{2}[./-]\d{4})/g)];
+    return matches.map((m) => parseDate(m[1])).filter(Boolean);
   }
 
   function buildItems() {
@@ -252,27 +257,26 @@
 
     const result = base
       .filter(({ tds, raw }) => (tds.length ? tds.length >= 4 : Boolean(raw)))
-      .map(({ tds, raw, i }) => {
+      .map(({ tr, tds, raw, i }) => {
         const name = raw.is_adi || raw.name || (tds[1]?.textContent || '').trim() || '-';
         const nName = norm(name);
         const cachedMeta = metaCache.get(nName) || null;
-
         const orderNo = i + 1;
-        const rowDates = extractDatesFromRowText(tds);
 
+        const rowDates = extractDatesFromText(tr ? tr.textContent : '');
         const startDate =
           parseDate(raw.baslangic_tarihi) ||
           parseDate(raw.sozlesme_tarihi) ||
           parseDate(tds[6]?.textContent) ||
-          rowDates[1]?.date ||
+          rowDates[1] ||
           cachedMeta?.startDate ||
           null;
 
         const endDate =
           parseDate(raw.bitis_tarihi) ||
           parseDate(tds[7]?.textContent) ||
-          rowDates[2]?.date ||
-          (rowDates.length >= 2 ? rowDates[rowDates.length - 1].date : null) ||
+          rowDates[2] ||
+          (rowDates.length >= 2 ? rowDates[rowDates.length - 1] : null) ||
           cachedMeta?.endDate ||
           null;
 
@@ -304,7 +308,6 @@
         const fallback = modalCache.get(nName) || null;
 
         const latestDate = hakedisSummary?.latestDate || fallback?.latestDate || null;
-        const latestAmount = hakedisSummary?.latestAmount ?? fallback?.latestAmount ?? null;
         const totalPaid = hakedisSummary?.totalAmount ?? fallback?.totalAmount ?? parseMoney(tds[8]?.textContent);
         const count = hakedisSummary?.count || fallback?.count || (Array.isArray(raw.hakedisler) ? raw.hakedisler.length : 0);
         const paidPct = contractAmount > 0 ? Math.max(0, Math.min(100, Math.round((totalPaid / contractAmount) * 100))) : 0;
@@ -320,7 +323,6 @@
           contractAmount,
           paidPct,
           latestDate,
-          latestAmount,
           totalPaid,
           count
         };
@@ -332,54 +334,43 @@
 
   function themeForItem(item) {
     const diff = item.diff;
-    let elapsedPct = 45;
+    let pct = 45;
     if (item.startDate && item.endDate && item.endDate > item.startDate) {
       const total = Math.max(1, (item.endDate - item.startDate) / 86400000);
       const elapsed = (Date.now() - item.startDate.getTime()) / 86400000;
-      elapsedPct = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
+      pct = Math.max(8, Math.min(100, Math.round((elapsed / total) * 100)));
     }
 
-    if (diff == null) {
+    if (diff != null && diff < 0) {
       return {
-        border: 'border-emerald-400',
-        circle: 'bg-emerald-50 text-emerald-700',
-        badge: 'bg-emerald-50/80 text-emerald-700 border-emerald-200',
-        bar: 'bg-emerald-500',
-        val: '—',
-        sub: 'tarih yok',
-        pct: 0
-      };
-    }
-    if (diff < 0) {
-      return {
-        border: 'border-rose-400',
+        border: 'border-rose-300',
         circle: 'bg-rose-50 text-rose-700',
-        badge: 'bg-rose-50/80 text-rose-700 border-rose-200',
+        badge: 'bg-rose-50 text-rose-700 border-rose-200',
         bar: 'bg-rose-500',
         val: `${Math.abs(diff)}`,
         sub: 'gün geçti',
         pct: 100
       };
     }
-    if (diff <= 30) {
+    if (diff != null && diff <= 30) {
       return {
-        border: 'border-amber-400',
+        border: 'border-amber-300',
         circle: 'bg-amber-50 text-amber-800',
-        badge: 'bg-amber-50/80 text-amber-800 border-amber-200',
+        badge: 'bg-amber-50 text-amber-800 border-amber-200',
         bar: 'bg-amber-500',
         val: diff === 0 ? 'Bugün' : `${diff}`,
         sub: diff === 0 ? 'bitiyor' : 'gün var',
-        pct: Math.max(elapsedPct, 85)
+        pct: Math.max(pct, 85)
       };
     }
     return {
-      border: 'border-emerald-400',
+      border: 'border-emerald-300',
       circle: 'bg-emerald-50 text-emerald-700',
-      badge: 'bg-emerald-50/80 text-emerald-700 border-emerald-200',
+      badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       bar: 'bg-emerald-500',
-      val: `${diff}`,
-      sub: 'gün var',
-      pct: elapsedPct
+      val: diff == null ? '—' : `${diff}`,
+      sub: diff == null ? 'tarih yok' : 'gün var',
+      pct
     };
   }
 
@@ -466,7 +457,7 @@
                   <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(c.contractor)}</div>
                 </div>
               </div>
-              <div class="shrink-0 min-w-[76px] px-3 py-2 rounded-xl border ${t.badge} text-center">
+              <div class="shrink-0 min-w-[78px] px-3 py-2 rounded-xl border ${t.badge} text-center">
                 <div class="text-base font-extrabold leading-none tabular-nums">${esc(t.val)}</div>
                 <div class="text-[11px] font-medium mt-1">${esc(t.sub)}</div>
               </div>
