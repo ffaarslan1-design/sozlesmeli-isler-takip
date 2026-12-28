@@ -7,13 +7,17 @@
   let paymentsFetchedAt = 0;
   let renderTimer = null;
   let renderToken = 0;
+  let activeModalContractName = '';
+  const modalPaymentCache = new Map();
 
   const PAYMENT_TABLE_CANDIDATES = [
     'contract_payments',
     'progress_payments',
     'contract_progress_payments',
+    'contract_progress',
     'hakedis',
     'hakedisler',
+    'hakedis_kayitlari',
     'contract_hakedis',
     'payments',
     'contract_invoices'
@@ -25,10 +29,17 @@
     'paid_date',
     'hakedis_tarihi',
     'odeme_tarihi',
+    'onay_tarihi',
+    'kayit_tarihi',
+    'islem_tarihi',
     'approval_date',
     'approved_at',
     'invoice_date',
     'issue_date',
+    'transaction_date',
+    'period_date',
+    'donem_tarihi',
+    'tarih',
     'date',
     'created_at',
     'updated_at'
@@ -248,7 +259,7 @@
         if (Array.isArray(res) && res.length) {
           res.forEach((row) => {
             const cid = pickFirst(row, CONTRACT_ID_KEYS);
-            const cname = pickFirst(row, ['contract_name', 'work_name', 'name']);
+            const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
             if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
             if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
             added = true;
@@ -276,15 +287,14 @@
       for (const table of orderedTables) {
         try {
           const { data, error } = await client.from(table).select('*');
-          if (!error && Array.isArray(data)) {
-            preferredPayTable = table;
+          if (!error && Array.isArray(data) && data.length) {
+            if (!preferredPayTable) preferredPayTable = table;
             data.forEach((row) => {
               const cid = pickFirst(row, CONTRACT_ID_KEYS);
-              const cname = pickFirst(row, ['contract_name', 'work_name', 'name']);
+              const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
               if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
               if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
             });
-            if (data.length > 0) break;
           }
         } catch (_) {}
       }
@@ -293,6 +303,32 @@
     paymentsCache = map;
     paymentsFetchedAt = Date.now();
     return map;
+  }
+
+  function deepCollectPayments(obj, out = [], seen = new WeakSet()) {
+    if (!obj || typeof obj !== 'object') return out;
+    if (seen.has(obj)) return out;
+    seen.add(obj);
+
+    if (Array.isArray(obj)) {
+      obj.forEach((v) => deepCollectPayments(v, out, seen));
+      return out;
+    }
+
+    const hasDate = DATE_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
+    const hasAmt = AMOUNT_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
+    if (hasDate || hasAmt) {
+      const looksLikePayment =
+        hasDate &&
+        (hasAmt ||
+          Object.keys(obj).some((k) => /hakedis|payment|progress|odeme|invoice/i.test(k)));
+      if (looksLikePayment) out.push(obj);
+    }
+
+    Object.values(obj).forEach((v) => {
+      if (v && typeof v === 'object') deepCollectPayments(v, out, seen);
+    });
+    return out;
   }
 
   function extractEmbeddedPaymentInfo(raw) {
@@ -318,11 +354,21 @@
     );
 
     const tempMap = new Map();
-    const arrays = [raw.payments, raw.progress_payments, raw.hakedisler, raw.hakedis_list];
+    const arrays = [
+      raw.payments,
+      raw.progress_payments,
+      raw.hakedisler,
+      raw.hakedis_list,
+      raw.hakedis_kayitlari
+    ];
+    let collected = [];
     for (const arr of arrays) {
-      if (!Array.isArray(arr)) continue;
-      arr.forEach((p) => upsertPaymentSummary(tempMap, 'item', p));
+      if (Array.isArray(arr)) collected = collected.concat(arr);
     }
+    if (!collected.length) {
+      collected = deepCollectPayments(raw);
+    }
+    collected.forEach((p) => upsertPaymentSummary(tempMap, 'item', p));
 
     const summary = tempMap.get('item');
     if (summary) {
@@ -484,21 +530,28 @@
   function resolvePaymentForContract(contract, paymentsMap) {
     const byId = contract.id ? paymentsMap.get(`id:${contract.id}`) : null;
     const byName = contract.normName ? paymentsMap.get(`name:${contract.normName}`) : null;
+    const byModal = contract.normName ? modalPaymentCache.get(contract.normName) : null;
     const dbPay = byId || byName || null;
 
-    const latestDate = dbPay?.latestDate || contract.embeddedPay?.latestDate || null;
+    const latestDate =
+      dbPay?.latestDate ||
+      byModal?.latestDate ||
+      contract.embeddedPay?.latestDate ||
+      null;
+
     const latestAmountNum =
       dbPay?.latestAmountNum ??
+      byModal?.latestAmountNum ??
       contract.embeddedPay?.latestAmountNum ??
-      (contract.paidAmountNum > 0 ? contract.paidAmountNum : null);
+      null;
 
     const totalPaidAmountNum =
       contract.paidAmountNum > 0
         ? contract.paidAmountNum
-        : dbPay?.totalAmountNum || contract.embeddedPay?.totalAmountNum || 0;
+        : dbPay?.totalAmountNum || byModal?.totalAmountNum || contract.embeddedPay?.totalAmountNum || 0;
 
     const count =
-      dbPay?.count || contract.embeddedPay?.count || contract.paidCount || 0;
+      dbPay?.count || byModal?.count || contract.embeddedPay?.count || contract.paidCount || 0;
 
     return { latestDate, latestAmountNum, totalPaidAmountNum, count };
   }
@@ -763,6 +816,59 @@
     renderTimer = setTimeout(() => render(forcePayRefresh), 80);
   }
 
+  function harvestModalPayments() {
+    const text = document.body.innerText || '';
+    const titleMatch = text.match(/Hakediş Yönetimi\s+([^\n]+)/i);
+    if (titleMatch?.[1]) activeModalContractName = normText(titleMatch[1]);
+    if (!activeModalContractName) return;
+
+    const modalRoot =
+      document.querySelector('[id*="payment" i][class*="modal" i], [id*="hakedis" i][class*="modal" i], .modal.show, .fixed.inset-0:not(.hidden)') ||
+      document.body;
+
+    const rows = [...modalRoot.querySelectorAll('tr, [data-payment-row], .payment-row')];
+    const map = new Map();
+
+    rows.forEach((r) => {
+      const dateInp = r.querySelector('input[type="date"]');
+      const amtInp = r.querySelector('input[type="number"], input[inputmode="decimal"], input[data-payment-field]');
+      const d = dateInp ? parseDate(dateInp.value) : null;
+      const amt = amtInp ? parseMoney(amtInp.value) : 0;
+      if (d || amt > 0) {
+        upsertPaymentSummary(map, 'm', { payment_date: d, amount: amt });
+      }
+    });
+
+    if (!map.has('m')) {
+      const dates = [...modalRoot.querySelectorAll('input[type="date"]')]
+        .map((i) => parseDate(i.value))
+        .filter(Boolean)
+        .sort((a, b) => b - a);
+      if (dates.length) {
+        upsertPaymentSummary(map, 'm', { payment_date: dates[0] });
+      }
+    }
+
+    const summary = map.get('m');
+    if (summary) {
+      modalPaymentCache.set(activeModalContractName, summary);
+      scheduleRender(false);
+    }
+  }
+
+  function hookPaymentsModal() {
+    if (typeof window.openPaymentsModal === 'function' && !window.openPaymentsModal.__ovHooked) {
+      const origOpen = window.openPaymentsModal;
+      const hooked = (...args) => {
+        const out = origOpen.apply(window, args);
+        [200, 500, 1000].forEach((ms) => setTimeout(harvestModalPayments, ms));
+        return out;
+      };
+      hooked.__ovHooked = true;
+      window.openPaymentsModal = hooked;
+    }
+  }
+
   function observeContractsTable() {
     const target = document.querySelector('#contractsTableSection tbody');
     if (!target || target.dataset.ovObserved === '1') return;
@@ -788,6 +894,13 @@
       document.getElementById('kkyOverviewSection')?.classList.add('hidden');
       document.getElementById('contractsStatsSection')?.classList.remove('hidden');
       document.getElementById('contractsTableSection')?.classList.remove('hidden');
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target?.closest?.('[id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
+      clearTimeout(harvestModalPayments._t);
+      harvestModalPayments._t = setTimeout(harvestModalPayments, 150);
     }
   });
 
@@ -820,11 +933,13 @@
   });
 
   document.addEventListener('DOMContentLoaded', () => {
+    hookPaymentsModal();
     observeContractsTable();
     scheduleRender(true);
   });
 
   setTimeout(() => {
+    hookPaymentsModal();
     observeContractsTable();
     scheduleRender(false);
   }, 600);
