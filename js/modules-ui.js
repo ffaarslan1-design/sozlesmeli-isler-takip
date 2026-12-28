@@ -415,9 +415,3 @@
 })();
 ```[cite: 4]
 
-### Neyi Değiştirdim
-* `submit` bloğunda `currentModule === 'personnel'` için `KKYPersonnel.update` / `KKYPersonnel.create` çağrılıyor[cite: 4].
-* `data-mod-del` bloğunda `currentModule === 'personnel'` için `KKYPersonnel.remove(id)` çağrılıyor[cite: 4].
-* `readPayload` içinde `module` boşsa `null` gönderilip `status === 'Pasif'` ise `is_active: false` set ediliyor[cite: 4].
-
-Dosyayı kaydedip **Ctrl + Shift + R** ile yenile; bir kayıt ekleyip silmeyi dene. Hâlâ çalışmazsa `KKYPersonnel.create` / `remove` dönüşünde `ok` alanının nasıl döndüğünü kontrol etmek için `js/personnel.js`'yi paylaşabilirsin.
