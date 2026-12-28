@@ -18,127 +18,224 @@
 
   function formatDateTR(val) {
     const d = parseDate(val);
-    return d ? d.toLocaleDateString('tr-TR') : (val || '-');
+    return d ? d.toLocaleDateString('tr-TR') : null;
   }
 
-  function calcRemainingFromEnd(endDate, durationText) {
-    const end = parseDate(endDate);
-    if (!end) {
-      return {
-        text: durationText ? `${durationText} (Bitiş yok)` : '-',
-        cls: 'bg-slate-100 text-slate-600'
-      };
+  function parseDurationMonths(text) {
+    const m = String(text || '').match(/(\d+)\s*ay/i);
+    return m ? parseInt(m[1], 10) : null;
+  }
+
+  function computeTimeline(raw, domEnd, domStart, domDuration) {
+    const start = parseDate(raw?.start_date || raw?.contract_date || domStart);
+    let end = parseDate(raw?.end_date || raw?.expiry_date || domEnd);
+    const months = Number(raw?.duration_months) || parseDurationMonths(domDuration);
+
+    if (!end && start && months) {
+      end = new Date(start.getFullYear(), start.getMonth() + months, start.getDate());
     }
 
     const now = new Date();
-    const diffDays = Math.ceil(
-      (new Date(end.getFullYear(), end.getMonth(), end.getDate()) -
-        new Date(now.getFullYear(), now.getMonth(), now.getDate())) /
-        86400000
-    );
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-    if (diffDays < 0) return { text: `${Math.abs(diffDays)} gün geçti`, cls: 'bg-rose-50 text-rose-700' };
-    if (diffDays === 0) return { text: 'Bugün bitiyor', cls: 'bg-amber-50 text-amber-700' };
-    if (diffDays <= 30) return { text: `${diffDays} gün kaldı`, cls: 'bg-amber-50 text-amber-700' };
+    if (!end) {
+      return {
+        badgeText: months ? `${months} Ay Süreli` : 'Tarih Girilmemiş',
+        badgeCls: 'bg-slate-100 text-slate-600 border-slate-200',
+        barCls: 'bg-slate-300',
+        percent: 0,
+        detail: 'Bitiş tarihi bekleniyor'
+      };
+    }
 
-    const months = Math.floor(diffDays / 30);
+    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    const diffDays = Math.ceil((endDay - today) / 86400000);
+
+    let percent = 50;
+    if (start && endDay > start) {
+      const total = Math.max(1, (endDay - start) / 86400000);
+      const elapsed = (today - start) / 86400000;
+      percent = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
+    } else if (diffDays <= 0) {
+      percent = 100;
+    }
+
+    if (diffDays < 0) {
+      return {
+        badgeText: `${Math.abs(diffDays)} gün geçti`,
+        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+        barCls: 'bg-rose-500',
+        percent: 100,
+        detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
+      };
+    }
+    if (diffDays <= 30) {
+      return {
+        badgeText: diffDays === 0 ? 'Bugün bitiyor' : `${diffDays} gün kaldı`,
+        badgeCls: 'bg-amber-50 text-amber-700 border-amber-200',
+        barCls: 'bg-amber-500',
+        percent: Math.max(percent, 85),
+        detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
+      };
+    }
+
+    const remMonths = Math.floor(diffDays / 30);
     const remDays = diffDays % 30;
     return {
-      text: remDays > 0 ? `${months} ay ${remDays} gün` : `${months} ay`,
-      cls: 'bg-emerald-50 text-emerald-700'
+      badgeText: remDays > 0 ? `${remMonths} ay ${remDays} gün` : `${remMonths} ay kaldı`,
+      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      barCls: 'bg-emerald-500',
+      percent,
+      detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
     };
   }
 
-  function extractHakedisSummary(cellText, rawRecord) {
-    const dates = [
-      rawRecord?.last_progress_date,
-      rawRecord?.last_payment_date,
-      rawRecord?.last_hakedis_date
-    ]
-      .map(parseDate)
-      .filter(Boolean);
-
-    if (dates.length) {
-      dates.sort((a, b) => b - a);
-      return dates[0].toLocaleDateString('tr-TR');
-    }
-
-    const m = String(cellText || '').match(/(\d+)\s*Hakediş/i);
-    return m ? `${m[1]} Hakediş (Tarih yok)` : '-';
+  function cleanPaymentCell(text) {
+    const raw = String(text || '').replace(/\s+/g, ' ').trim();
+    const amountMatch = raw.match(/₺[\d.,]+/);
+    const countMatch = raw.match(/(\d+)\s*Hakediş/i);
+    return {
+      amount: amountMatch ? amountMatch[0] : '-',
+      countText: countMatch ? `${countMatch[1]} hakediş` : ''
+    };
   }
 
-  function getMemoryContractsByName() {
+  async function fetchLatestPaymentsMap() {
+    const client = window.supabaseClient || window.supabase;
+    if (!client?.from) return new Map();
+
+    const tables = ['contract_payments', 'progress_payments', 'hakedis', 'payments'];
+    for (const table of tables) {
+      try {
+        const { data, error } = await client.from(table).select('*');
+        if (!error && Array.isArray(data) && data.length) {
+          const map = new Map();
+          data.forEach((row) => {
+            const cid = row.contract_id || row.work_id;
+            if (!cid) return;
+            const d = parseDate(
+              row.payment_date || row.approval_date || row.paid_at || row.created_at
+            );
+            if (!d) return;
+            const prev = map.get(cid);
+            if (!prev || d > prev) map.set(cid, d);
+          });
+          if (map.size) return map;
+        }
+      } catch (_) {}
+    }
+    return new Map();
+  }
+
+  function getContractsMeta() {
     const api = window.KKYContracts;
-    const list =
-      api?.getAll?.() ||
-      api?.getItems?.() ||
-      api?.list ||
-      api?.items ||
-      [];
-    const map = new Map();
+    const list = api?.getAll?.() || api?.getItems?.() || api?.list || api?.items || [];
+    const byName = new Map();
     if (Array.isArray(list)) {
-      list.forEach((item) => {
-        const key = String(item?.name || item?.title || item?.work_name || '').trim();
-        if (key) map.set(key, item);
+      list.forEach((c) => {
+        const key = String(c?.name || c?.title || c?.work_name || '').trim();
+        if (key) byName.set(key, c);
       });
     }
-    return map;
+    return byName;
   }
 
-  function getContractsFromDom() {
+  function getDomContracts() {
     const section = document.getElementById('contractsTableSection');
     if (!section) return [];
+    const metaByName = getContractsMeta();
 
-    const memMap = getMemoryContractsByName();
-    const rows = [...section.querySelectorAll('tbody tr')];
-
-    return rows
+    return [...section.querySelectorAll('tbody tr')]
       .map((tr) => {
         const tds = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
         if (tds.length < 5) return null;
-
         const name = tds[1] || '-';
-        const duration = tds[4] || '';
-        const endDate = tds[7] || '';
-        const paymentCell = tds[8] || '';
-        const raw = memMap.get(name) || null;
-
+        const raw = metaByName.get(name) || null;
         return {
+          id: raw?.id || null,
           name,
-          end_date: raw?.end_date || endDate,
-          duration: raw?.duration_text || duration,
-          last_progress_text: extractHakedisSummary(paymentCell, raw)
+          contractor: tds[2] || raw?.contractor || '-',
+          contractAmount: tds[3] || '-',
+          duration: tds[4] || '',
+          startDate: tds[5] || tds[6] || '',
+          endDate: tds[7] || '',
+          payment: cleanPaymentCell(tds[8] || ''),
+          raw
         };
       })
       .filter(Boolean);
   }
 
-  function render() {
-    const body = document.getElementById('overviewContractsBody');
-    if (!body) return;
+  async function render() {
+    const section = document.getElementById('overviewContractsSummary');
+    if (!section) return;
 
-    const list = getContractsFromDom();
-    if (!list.length) {
-      body.innerHTML =
-        '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
+    const items = getDomContracts();
+    const paymentsMap = await fetchLatestPaymentsMap();
+
+    const headerHtml = `
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
+          <p class="text-xs text-slate-500">Kalan süre, ödenen tutar ve son hakediş durumu</p>
+        </div>
+        <button type="button" data-nav-contracts
+          class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
+          Tüm Sözleşmeler
+        </button>
+      </div>
+    `;
+
+    if (!items.length) {
+      section.innerHTML =
+        headerHtml +
+        '<div class="py-8 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
       return;
     }
 
-    body.innerHTML = list
+    const cards = items
       .slice(0, 8)
       .map((c) => {
-        const rem = calcRemainingFromEnd(c.end_date, c.duration);
+        const tl = computeTimeline(c.raw, c.endDate, c.startDate, c.duration);
+        const latestPayDate = c.id ? paymentsMap.get(c.id) : null;
+        const hakedisLabel = latestPayDate
+          ? `Son Hakediş: ${latestPayDate.toLocaleDateString('tr-TR')}`
+          : c.payment.countText
+            ? `${c.payment.countText} · Tarih yok`
+            : 'Hakediş tarihi yok';
+
         return `
-          <tr class="hover:bg-slate-50">
-            <td class="py-2.5 px-3 font-medium text-slate-900">${esc(c.name)}</td>
-            <td class="py-2.5 px-3 whitespace-nowrap">
-              <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full ${rem.cls}">${esc(rem.text)}</span>
-            </td>
-            <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${esc(c.last_progress_text)}</td>
-          </tr>
+          <div class="group rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-white hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-bold text-slate-900 truncate" title="${esc(c.name)}">${esc(c.name)}</div>
+                <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(c.contractor)}</div>
+              </div>
+              <span class="shrink-0 px-2.5 py-1 text-[11px] font-semibold rounded-full border ${tl.badgeCls}">
+                ${esc(tl.badgeText)}
+              </span>
+            </div>
+
+            <div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full ${tl.barCls} rounded-full transition-all" style="width:${tl.percent}%"></div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-slate-500 mt-1.5">
+                <span>${esc(tl.detail)}</span>
+                <span>${esc(c.contractAmount)}</span>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-slate-200/80 flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-800">${esc(c.payment.amount)}</span>
+              <span class="text-slate-500">${esc(hakedisLabel)}</span>
+            </div>
+          </div>
         `;
       })
       .join('');
+
+    section.innerHTML = `${headerHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">${cards}</div>`;
   }
 
   function observeContractsTable() {
