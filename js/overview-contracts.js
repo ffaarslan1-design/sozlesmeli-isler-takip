@@ -107,6 +107,16 @@
       .toLocaleLowerCase('tr-TR');
   }
 
+  function getSupabaseClient() {
+    return (
+      window.supabaseClient ||
+      window.supabase ||
+      window.sb ||
+      window.KKYSupabase?.client ||
+      null
+    );
+  }
+
   function parseDate(val) {
     if (!val) return null;
     if (val instanceof Date) {
@@ -261,6 +271,12 @@
 
   function getMemoryContracts() {
     const api = window.KKYContracts;
+    const globals = [
+      window.__KKY_CONTRACTS__,
+      window.sozlesmeliIsler,
+      window.contractsData,
+      window.kkyContracts
+    ];
     const candidates = [
       api?.getAll?.(),
       api?.getItems?.(),
@@ -270,7 +286,8 @@
       api?.rows,
       api?.data,
       api?.contracts,
-      api?.state?.contracts
+      api?.state?.contracts,
+      ...globals
     ];
     const mem = candidates.find((v) => Array.isArray(v) && v.length > 0);
     return mem || getStorageContracts();
@@ -332,7 +349,9 @@
       parseJsonArray(raw.payments),
       parseJsonArray(raw.progress_payments),
       parseJsonArray(raw.hakedis_list),
-      parseJsonArray(raw.hakedis_kayitlari)
+      parseJsonArray(raw.hakedis_kayitlari),
+      parseJsonArray(raw.installments),
+      parseJsonArray(raw.records)
     ];
     const merged = arrays.flat();
     const summary = merged.length ? summarizePaymentsArray(merged) : null;
@@ -429,7 +448,7 @@
   }
 
   async function fetchRemoteData(force = false) {
-    if (!force && remoteCache && Date.now() - remoteFetchedAt < 30000) {
+    if (!force && remoteCache && Date.now() - remoteFetchedAt < 5000) {
       return remoteCache;
     }
 
@@ -470,7 +489,7 @@
       } catch (_) {}
     }
 
-    const client = window.supabaseClient || window.supabase;
+    const client = getSupabaseClient();
     if (client?.from && (ENABLE_REMOTE_TABLE_PROBE || preferredContractTable || preferredPayTable)) {
       const contractTables = preferredContractTable
         ? [preferredContractTable]
@@ -525,6 +544,40 @@
     return idx >= 0 ? idx : fallbackIdx;
   }
 
+  function findContractMatch(contract, remote, memList) {
+    const targetId = contract?.id != null ? String(contract.id) : '';
+    if (targetId && remote?.contractsById?.has(targetId)) {
+      return remote.contractsById.get(targetId);
+    }
+
+    const nName = contract?.normName || '';
+    if (nName && remote?.contractsByName?.has(nName)) {
+      return remote.contractsByName.get(nName);
+    }
+
+    const prefix = nName.slice(0, 24);
+    if (prefix.length >= 12) {
+      for (const [k, row] of remote?.contractsByName || []) {
+        if (k.startsWith(prefix) || nName.startsWith(k.slice(0, 24))) {
+          return row;
+        }
+      }
+    }
+
+    return (
+      memList.find((r) => targetId && String(r?.id) === targetId) ||
+      memList.find((r) => {
+        const rn = normText(pickFirst(r, NAME_KEYS));
+        return (
+          rn &&
+          (rn === nName ||
+            (prefix.length >= 12 && (rn.startsWith(prefix) || nName.startsWith(rn.slice(0, 24)))))
+        );
+      }) ||
+      null
+    );
+  }
+
   function getContractsData(remote) {
     const memList = getMemoryContracts();
     const byName = new Map();
@@ -572,11 +625,11 @@
             memList[i] ||
             null;
 
-          const dbRaw =
-            (rowId ? remote?.contractsById?.get(String(rowId)) : null) ||
-            (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
-            remote?.contractsByName?.get(normName) ||
-            null;
+          const dbRaw = findContractMatch(
+            { id: rowId || memRaw?.id || null, normName },
+            remote,
+            memList
+          );
 
           const raw = dbRaw || memRaw || null;
 
@@ -628,10 +681,7 @@
     return memList.map((memRaw, i) => {
       const name = pickFirst(memRaw, NAME_KEYS) || '-';
       const normName = normText(name);
-      const dbRaw =
-        (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
-        remote?.contractsByName?.get(normName) ||
-        null;
+      const dbRaw = findContractMatch({ id: memRaw?.id || null, normName }, remote, memList);
       const raw = dbRaw || memRaw;
 
       const startDate = parseDate(pickFirst(raw, START_DATE_KEYS));
@@ -668,12 +718,16 @@
   }
 
   function resolvePaymentForContract(contract, remote) {
+    const memList = getMemoryContracts();
+    const matchedRaw = findContractMatch(contract, remote, memList);
+    const matchedId = matchedRaw?.id != null ? String(matchedRaw.id) : contract.id;
+
     const dbTablePay =
-      (contract.id ? remote?.paymentsMap?.get(`id:${contract.id}`) : null) ||
+      (matchedId ? remote?.paymentsMap?.get(`id:${matchedId}`) : null) ||
       (contract.normName ? remote?.paymentsMap?.get(`name:${contract.normName}`) : null) ||
       null;
 
-    const emb = contract.embeddedPay || null;
+    const emb = extractEmbeddedPaymentInfo(matchedRaw) || contract.embeddedPay || null;
     const modalFallback = contract.normName ? modalPaymentCache.get(contract.normName) : null;
 
     const latestDate =
@@ -689,9 +743,11 @@
       null;
 
     const totalPaidAmountNum =
-      contract.paidAmountNum > 0
-        ? contract.paidAmountNum
-        : emb?.totalAmountNum || dbTablePay?.totalAmountNum || modalFallback?.totalAmountNum || 0;
+      emb?.totalAmountNum ||
+      dbTablePay?.totalAmountNum ||
+      modalFallback?.totalAmountNum ||
+      contract.paidAmountNum ||
+      0;
 
     const count =
       emb?.count || dbTablePay?.count || contract.paidCount || modalFallback?.count || 0;
@@ -1037,7 +1093,7 @@
         setTimeout(() => {
           harvestModalPayments();
           remoteCache = null;
-          render(false);
+          render(true);
         }, ms)
       );
     }
@@ -1053,7 +1109,7 @@
     if (e.key === CONTRACTS_STORAGE_KEY || e.key === MODAL_PAY_STORAGE_KEY) {
       remoteCache = null;
       restoreModalFallbackCache();
-      scheduleRender(false);
+      scheduleRender(true);
     }
   });
 
@@ -1061,7 +1117,7 @@
     window.KKYBus?.on?.(ev, (p) => {
       if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
         remoteCache = null;
-        scheduleRender(false);
+        scheduleRender(true);
       }
     });
   });
@@ -1069,7 +1125,7 @@
   window.KKYOverviewContracts = Object.freeze({
     refresh: () => {
       remoteCache = null;
-      scheduleRender(false);
+      scheduleRender(true);
     },
     setContractTable: (tableName) => {
       preferredContractTable = tableName || null;
@@ -1090,14 +1146,14 @@
   document.addEventListener('DOMContentLoaded', () => {
     hookPaymentsModal();
     observeContractsTable();
-    scheduleRender(false);
+    scheduleRender(true);
   });
 
   [400, 1400].forEach((ms) =>
     setTimeout(() => {
       hookPaymentsModal();
       observeContractsTable();
-      render(false);
+      render(true);
     }, ms)
   );
 })();
