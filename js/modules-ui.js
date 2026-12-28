@@ -154,6 +154,15 @@
     return window.KKYModules?.getItems?.(mod) || [];
   }
 
+  function syncTabStyles(activeKey) {
+    document.querySelectorAll('[data-module-tab]').forEach((btn) => {
+      const active = btn.dataset.moduleTab === activeKey;
+      btn.classList.toggle('bg-indigo-600', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('text-slate-600', !active);
+    });
+  }
+
   function renderTable() {
     if (!currentModule) return;
     const schema = SCHEMAS[currentModule];
@@ -199,13 +208,37 @@
       .join('');
   }
 
+  function showOverview() {
+    currentModule = null;
+    document.getElementById('moduleWorkspace')?.classList.add('hidden');
+
+    document.querySelectorAll('[data-overview-section]').forEach((sec) => {
+      sec.classList.remove('hidden');
+    });
+
+    // Mevcut ana dashboard / sözleşme kutularını (header ve sekme çubuğu hariç) görünür yap
+    document.querySelectorAll('main > section').forEach((sec) => {
+      if (sec.id !== 'moduleWorkspace' && sec.dataset.managedByModule !== '1') {
+        sec.classList.remove('hidden');
+      }
+    });
+
+    syncTabStyles('overview');
+    window.KKYDashboard?.refresh?.({ source: 'overview' });
+  }
+
   function showModule(mod) {
+    if (mod === 'overview') {
+      showOverview();
+      return;
+    }
     if (!SCHEMAS[mod]) return;
     currentModule = mod;
     const schema = SCHEMAS[mod];
 
     document.querySelectorAll('main > section').forEach((sec) => {
       if (sec.id !== 'moduleWorkspace' && sec.id !== 'fallbackBanner') {
+        sec.dataset.managedByModule = '1';
         sec.classList.add('hidden');
       }
     });
@@ -215,13 +248,7 @@
     document.getElementById('moduleWorkspaceTitle').textContent = schema.title;
     document.getElementById('moduleWorkspaceSubtitle').textContent = schema.subtitle;
 
-    document.querySelectorAll('[data-module-tab]').forEach((btn) => {
-      const active = btn.dataset.moduleTab === mod;
-      btn.classList.toggle('bg-indigo-600', active);
-      btn.classList.toggle('text-white', active);
-      btn.classList.toggle('text-slate-600', !active);
-    });
-
+    syncTabStyles(mod);
     renderTable();
   }
 
@@ -311,8 +338,13 @@
     }
 
     const dashCard = e.target.closest('[data-dashboard-nav]');
-    if (dashCard && SCHEMAS[dashCard.dataset.dashboardNav]) {
-      showModule(dashCard.dataset.dashboardNav);
+    if (dashCard) {
+      const target = dashCard.dataset.dashboardNav;
+      if (SCHEMAS[target]) {
+        showModule(target);
+      } else if (target === 'overview') {
+        showOverview();
+      }
       return;
     }
 
@@ -365,6 +397,11 @@
   window.KKYBus?.on('data:changed', (p) => {
     if (p?.module === currentModule) renderTable();
   });
+  window.KKYBus?.on('nav:navigate', (p) => {
+    if (!p?.view) return;
+    if (p.view === 'overview') showOverview();
+    else if (SCHEMAS[p.view]) showModule(p.view);
+  });
 
-  window.KKYModulesUI = Object.freeze({ showModule, renderTable });
+  window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
