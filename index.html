@@ -682,7 +682,7 @@ create policy "dev_all_access" on public.sozlesmeli_isler
 <script src="./js/auth.js"></script>
 <script src="./js/router.js"></script>
 <script src="./js/audit.js"></script>
-
+<script src="./js/contracts.js"></script>
 <script>
 (function () {
     'use strict';
@@ -1521,13 +1521,13 @@ create policy "dev_all_access" on public.sozlesmeli_isler
         loginScreen.classList.remove('hidden');
     });
 
-    function loadDashboardModuleOnce() {
+   function loadDashboardModuleOnce() {
         if (dashboardScriptLoaded) return;
         dashboardScriptLoaded = true;
 
-        // Mevcut kky-dashboard.js'in beklediği global referans
+        // Mevcut kky-dashboard.js'in beklediği global referanslar
         window.supabaseClient = window.KKYDb.getClient();
-        window.renderTable = renderTable;
+        window.renderTable = window.KKYContracts.renderTable;
 
         const script = document.createElement('script');
         script.src = './kky-dashboard.js';
@@ -1541,8 +1541,8 @@ create policy "dev_all_access" on public.sozlesmeli_isler
         onAuthenticated: async () => {
             loginScreen.classList.add('hidden');
             setAuthMode('login');
-            applyRolePermissionsToUI();
-            await loadContracts(true);
+            window.KKYContracts.init();
+            await window.KKYContracts.loadContracts(true);
             loadDashboardModuleOnce();
         },
         onRecovery: () => {
