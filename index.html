@@ -1529,7 +1529,6 @@ create policy "dev_all_access" on public.sozlesmeli_isler
 
         // Mevcut kky-dashboard.js'in beklediği global referanslar
         window.supabaseClient = window.KKYDb.getClient();
-        window.renderTable = window.KKYContracts.renderTable;
 
         const script = document.createElement('script');
         script.src = './kky-dashboard.js';
