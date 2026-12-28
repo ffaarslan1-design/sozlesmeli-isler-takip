@@ -4,6 +4,10 @@
   const CONTRACTS_STORAGE_KEY = 'sozlesmeli_isler_data_v2';
   const MODAL_PAY_STORAGE_KEY = 'kky_ov_modal_payments_v1';
 
+  // Gerçek tablo adını bilmiyorsan 404 üretmemek için kapalı tutuyoruz.
+  // İstersen KKYOverviewContracts.setPaymentsTable('tablo_adi') ile açabilirsin.
+  const ENABLE_REMOTE_TABLE_PROBE = false;
+
   let sortMode = 'order';
   let preferredPayTable = null;
   let preferredContractTable = null;
@@ -13,6 +17,8 @@
   let harvestTimer = null;
   let renderToken = 0;
   let activeModalContractName = '';
+
+  const failedTables = new Set();
   const modalPaymentCache = new Map();
 
   const CONTRACT_TABLE_CANDIDATES = [
@@ -254,8 +260,7 @@
       api?.state?.contracts
     ];
     const mem = candidates.find((v) => Array.isArray(v) && v.length > 0);
-    if (mem) return mem;
-    return getStorageContracts();
+    return mem || getStorageContracts();
   }
 
   function upsertPaymentSummary(map, key, row, fallbackSeq = 0) {
@@ -394,8 +399,23 @@
     } catch (_) {}
   }
 
+  async function safeSelectAll(client, table) {
+    if (!table || failedTables.has(table)) return null;
+    try {
+      const { data, error, status } = await client.from(table).select('*');
+      if (error || (status && status >= 400)) {
+        failedTables.add(table);
+        return null;
+      }
+      return Array.isArray(data) ? data : null;
+    } catch (_) {
+      failedTables.add(table);
+      return null;
+    }
+  }
+
   async function fetchRemoteData(force = false) {
-    if (!force && remoteCache && Date.now() - remoteFetchedAt < 15000) {
+    if (!force && remoteCache && Date.now() - remoteFetchedAt < 30000) {
       return remoteCache;
     }
 
@@ -403,7 +423,6 @@
     const contractsByName = new Map();
     const paymentsMap = new Map();
 
-    // 1. Local/Session Storage ana kaynağı (sozlesmeli_isler_data_v2)
     const storageList = getStorageContracts();
     storageList.forEach((row, idx) => {
       if (!row || typeof row !== 'object') return;
@@ -419,7 +438,6 @@
       if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
     });
 
-    // 2. KKYDb varsa çek
     if (typeof window.KKYDb?.getContracts === 'function') {
       try {
         const list = await window.KKYDb.getContracts();
@@ -433,45 +451,41 @@
       } catch (_) {}
     }
 
-    // 3. Supabase varsa çek
     const client = window.supabaseClient || window.supabase;
-    if (client?.from) {
+    if (client?.from && (ENABLE_REMOTE_TABLE_PROBE || preferredContractTable || preferredPayTable)) {
       const contractTables = preferredContractTable
-        ? [preferredContractTable, ...CONTRACT_TABLE_CANDIDATES.filter((t) => t !== preferredContractTable)]
+        ? [preferredContractTable]
         : CONTRACT_TABLE_CANDIDATES;
 
       for (const table of contractTables) {
-        try {
-          const { data, error } = await client.from(table).select('*');
-          if (!error && Array.isArray(data) && data.length) {
-            preferredContractTable = table;
-            data.forEach((row) => {
-              if (row?.id != null) contractsById.set(String(row.id), row);
-              const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
-              if (n) contractsByName.set(n, row);
-            });
-            break;
-          }
-        } catch (_) {}
+        const data = await safeSelectAll(client, table);
+        if (data && data.length) {
+          preferredContractTable = table;
+          data.forEach((row) => {
+            if (row?.id != null) contractsById.set(String(row.id), row);
+            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+            if (n) contractsByName.set(n, row);
+          });
+          break;
+        }
       }
 
       const payTables = preferredPayTable
-        ? [preferredPayTable, ...PAYMENT_TABLE_CANDIDATES.filter((t) => t !== preferredPayTable)]
+        ? [preferredPayTable]
         : PAYMENT_TABLE_CANDIDATES;
 
       for (const table of payTables) {
-        try {
-          const { data, error } = await client.from(table).select('*');
-          if (!error && Array.isArray(data) && data.length) {
-            preferredPayTable = table;
-            data.forEach((row, idx) => {
-              const cid = pickFirst(row, CONTRACT_ID_KEYS);
-              const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
-              if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
-              if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
-            });
-          }
-        } catch (_) {}
+        const data = await safeSelectAll(client, table);
+        if (data && data.length) {
+          preferredPayTable = table;
+          data.forEach((row, idx) => {
+            const cid = pickFirst(row, CONTRACT_ID_KEYS);
+            const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
+            if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
+            if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
+          });
+          break;
+        }
       }
     }
 
@@ -998,7 +1012,7 @@
         setTimeout(() => {
           harvestModalPayments();
           remoteCache = null;
-          render(true);
+          render(false);
         }, ms)
       );
     }
@@ -1014,7 +1028,7 @@
     if (e.key === CONTRACTS_STORAGE_KEY || e.key === MODAL_PAY_STORAGE_KEY) {
       remoteCache = null;
       restoreModalFallbackCache();
-      scheduleRender(true);
+      scheduleRender(false);
     }
   });
 
@@ -1022,7 +1036,7 @@
     window.KKYBus?.on?.(ev, (p) => {
       if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
         remoteCache = null;
-        scheduleRender(true);
+        scheduleRender(false);
       }
     });
   });
@@ -1030,15 +1044,17 @@
   window.KKYOverviewContracts = Object.freeze({
     refresh: () => {
       remoteCache = null;
-      scheduleRender(true);
+      scheduleRender(false);
     },
     setContractTable: (tableName) => {
       preferredContractTable = tableName || null;
+      failedTables.delete(tableName);
       remoteCache = null;
       scheduleRender(true);
     },
     setPaymentsTable: (tableName) => {
       preferredPayTable = tableName || null;
+      failedTables.delete(tableName);
       remoteCache = null;
       scheduleRender(true);
     }
@@ -1049,14 +1065,14 @@
   document.addEventListener('DOMContentLoaded', () => {
     hookPaymentsModal();
     observeContractsTable();
-    scheduleRender(true);
+    scheduleRender(false);
   });
 
   [400, 1400].forEach((ms) =>
     setTimeout(() => {
       hookPaymentsModal();
       observeContractsTable();
-      render(true);
+      render(false);
     }, ms)
   );
 })();
