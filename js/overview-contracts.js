@@ -861,16 +861,21 @@
     }
     if (!activeModalContractName || !listEl) return;
 
-    const rows = [...listEl.querySelectorAll('tr, [data-payment-row], .payment-row, > div')];
+    const gridRows = [...listEl.querySelectorAll('.grid')];
     const map = new Map();
 
-    rows.forEach((r) => {
+    const rowsToScan = gridRows.length ? gridRows : [listEl];
+    rowsToScan.forEach((r, idx) => {
       const dateInp = r.querySelector('input[type="date"]');
-      const amtInp = r.querySelector('input[type="number"], input[inputmode="decimal"], input[data-payment-field]');
+      const amtInp = r.querySelector('input[type="number"]');
       const d = dateInp ? parseDate(dateInp.value) : null;
       const amt = amtInp ? parseMoney(amtInp.value) : 0;
       if (d || amt > 0) {
-        upsertPaymentSummary(map, 'm', { payment_date: d, amount: amt });
+        upsertPaymentSummary(map, 'm', {
+          payment_date: d,
+          amount: amt,
+          hakedis_no: idx + 1
+        });
       }
     });
 
@@ -904,7 +909,7 @@
 
   function scheduleHarvestModal() {
     clearTimeout(harvestTimer);
-    harvestTimer = setTimeout(harvestModalPayments, 120);
+    harvestTimer = setTimeout(harvestModalPayments, 100);
   }
 
   function hookPaymentsModal() {
@@ -912,11 +917,22 @@
       const origOpen = window.openPaymentsModal;
       const hooked = (...args) => {
         const out = origOpen.apply(window, args);
-        [100, 350, 800, 1500].forEach((ms) => setTimeout(harvestModalPayments, ms));
+        [80, 250, 600, 1200].forEach((ms) => setTimeout(harvestModalPayments, ms));
         return out;
       };
       hooked.__ovHooked = true;
       window.openPaymentsModal = hooked;
+    }
+
+    if (typeof window.updatePaymentField === 'function' && !window.updatePaymentField.__ovHooked) {
+      const origUpdate = window.updatePaymentField;
+      const hookedUpdate = (...args) => {
+        const out = origUpdate.apply(window, args);
+        scheduleHarvestModal();
+        return out;
+      };
+      hookedUpdate.__ovHooked = true;
+      window.updatePaymentField = hookedUpdate;
     }
 
     const listEl = document.getElementById('quickPaymentsList');
@@ -953,7 +969,7 @@
     }
 
     if (e.target.closest('#paymentsModal button, [data-save-payments], [onclick*="save"]')) {
-      [120, 400, 900].forEach((ms) =>
+      [100, 350, 800].forEach((ms) =>
         setTimeout(() => {
           harvestModalPayments();
           paymentsCache = null;
