@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = 'sozlesmeli_isler_data_v2';
   const MODAL_CACHE_KEY = 'kky_ov_modal_payments_v1';
+  const META_CACHE_KEY = 'kky_ov_contract_meta_v1';
 
   let sortMode = 'order';
   let externalContracts = null;
@@ -10,6 +11,7 @@
   let harvestTimer = null;
   let activeModalName = '';
   const modalCache = new Map();
+  const metaCache = new Map();
 
   function esc(v) {
     const d = document.createElement('div');
@@ -21,7 +23,6 @@
     return String(v || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
   }
 
-  // YYYY-MM-DD ve ISO tarihleri yerel gün bazında parse eder (UTC kayması yapmaz)
   function parseDate(val) {
     if (!val) return null;
     if (val instanceof Date) {
@@ -123,11 +124,12 @@
     return { latestDate, latestAmount, totalAmount, count };
   }
 
-  function loadModalCache() {
+  function loadCaches() {
     modalCache.clear();
+    metaCache.clear();
     try {
-      const raw = JSON.parse(localStorage.getItem(MODAL_CACHE_KEY) || '{}');
-      Object.entries(raw).forEach(([k, v]) => {
+      const rawPay = JSON.parse(localStorage.getItem(MODAL_CACHE_KEY) || '{}');
+      Object.entries(rawPay).forEach(([k, v]) => {
         if (!v) return;
         modalCache.set(norm(k), {
           latestDate: parseDate(v.latestDateYMD || v.latestDate),
@@ -137,11 +139,26 @@
         });
       });
     } catch (_) {}
+
+    try {
+      const rawMeta = JSON.parse(localStorage.getItem(META_CACHE_KEY) || '{}');
+      Object.entries(rawMeta).forEach(([k, v]) => {
+        if (!v) return;
+        metaCache.set(norm(k), {
+          startDate: parseDate(v.startYMD),
+          endDate: parseDate(v.endYMD),
+          duration: v.duration || '',
+          contractor: v.contractor || '',
+          contractAmount: Number(v.contractAmount) || 0,
+          orderNo: Number(v.orderNo) || 0
+        });
+      });
+    } catch (_) {}
   }
 
-  function saveModalCache() {
+  function saveCaches() {
     try {
-      const obj = Object.fromEntries(
+      const payObj = Object.fromEntries(
         [...modalCache.entries()].map(([k, v]) => [
           k,
           {
@@ -152,7 +169,24 @@
           }
         ])
       );
-      localStorage.setItem(MODAL_CACHE_KEY, JSON.stringify(obj));
+      localStorage.setItem(MODAL_CACHE_KEY, JSON.stringify(payObj));
+    } catch (_) {}
+
+    try {
+      const metaObj = Object.fromEntries(
+        [...metaCache.entries()].map(([k, v]) => [
+          k,
+          {
+            startYMD: v.startDate ? toYMD(v.startDate) : null,
+            endYMD: v.endDate ? toYMD(v.endDate) : null,
+            duration: v.duration || '',
+            contractor: v.contractor || '',
+            contractAmount: v.contractAmount || 0,
+            orderNo: v.orderNo || 0
+          }
+        ])
+      );
+      localStorage.setItem(META_CACHE_KEY, JSON.stringify(metaObj));
     } catch (_) {}
   }
 
@@ -182,6 +216,16 @@
     return [];
   }
 
+  function extractDatesFromRowText(tds) {
+    const found = [];
+    tds.forEach((td, idx) => {
+      const txt = (td?.textContent || '').trim();
+      const d = parseDate(txt);
+      if (d) found.push({ idx, date: d });
+    });
+    return found;
+  }
+
   function buildItems() {
     const rawList = getContractsSource();
     const byId = new Map();
@@ -205,19 +249,61 @@
         })
       : rawList.map((raw, i) => ({ tr: null, tds: [], raw, i }));
 
-    return base
+    let metaDirty = false;
+
+    const result = base
       .filter(({ tds, raw }) => (tds.length ? tds.length >= 4 : Boolean(raw)))
       .map(({ tds, raw, i }) => {
         const name = raw.is_adi || raw.name || (tds[1]?.textContent || '').trim() || '-';
         const nName = norm(name);
-        const orderRaw = (tds[0]?.textContent || raw.sira_no || '').trim();
-        const orderNo = /^\d+$/.test(orderRaw) ? parseInt(orderRaw, 10) : i + 1;
+        const cachedMeta = metaCache.get(nName) || null;
 
-        const startDate = parseDate(raw.baslangic_tarihi || raw.sozlesme_tarihi || tds[6]?.textContent);
-        const endDate = parseDate(raw.bitis_tarihi || tds[7]?.textContent);
+        const orderRaw = String(raw.sira_no || (tds[0]?.textContent || '')).trim();
+        const orderNo = /^\d+$/.test(orderRaw)
+          ? parseInt(orderRaw, 10)
+          : cachedMeta?.orderNo || i + 1;
+
+        const rowDates = extractDatesFromRowText(tds);
+        const startDate =
+          parseDate(raw.baslangic_tarihi) ||
+          parseDate(raw.sozlesme_tarihi) ||
+          parseDate(tds[6]?.textContent) ||
+          rowDates[1]?.date ||
+          cachedMeta?.startDate ||
+          null;
+
+        const endDate =
+          parseDate(raw.bitis_tarihi) ||
+          parseDate(tds[7]?.textContent) ||
+          rowDates[2]?.date ||
+          (rowDates.length >= 2 ? rowDates[rowDates.length - 1].date : null) ||
+          cachedMeta?.endDate ||
+          null;
+
+        const duration = raw.is_suresi || (tds[4]?.textContent || '').trim() || cachedMeta?.duration || '';
+        const contractor = raw.yuklenici_firma || (tds[2]?.textContent || '').trim() || cachedMeta?.contractor || '-';
+        const contractAmount =
+          parseMoney(raw.sozlesme_tutari) ||
+          parseMoney(tds[3]?.textContent) ||
+          cachedMeta?.contractAmount ||
+          0;
+
+        if (startDate || endDate || duration || contractor !== '-' || contractAmount > 0) {
+          const prev = cachedMeta || {};
+          if (
+            toYMD(prev.startDate) !== toYMD(startDate) ||
+            toYMD(prev.endDate) !== toYMD(endDate) ||
+            prev.duration !== duration ||
+            prev.contractor !== contractor ||
+            prev.contractAmount !== contractAmount ||
+            prev.orderNo !== orderNo
+          ) {
+            metaCache.set(nName, { startDate, endDate, duration, contractor, contractAmount, orderNo });
+            metaDirty = true;
+          }
+        }
+
         const diff = daysDiff(endDate);
-
-        const contractAmount = parseMoney(raw.sozlesme_tutari) || parseMoney(tds[3]?.textContent);
         const hakedisSummary = summarizeHakedisler(raw.hakedisler);
         const fallback = modalCache.get(nName) || null;
 
@@ -230,8 +316,8 @@
         return {
           orderNo,
           name,
-          contractor: raw.yuklenici_firma || (tds[2]?.textContent || '').trim() || '-',
-          duration: raw.is_suresi || (tds[4]?.textContent || '').trim() || '',
+          contractor,
+          duration,
           startDate,
           endDate,
           diff,
@@ -243,15 +329,36 @@
           count
         };
       });
+
+    if (metaDirty) saveCaches();
+    return result;
   }
 
-  function themeForDiff(diff) {
-    if (diff == null) return { border: 'border-l-slate-300', badge: 'bg-slate-100 text-slate-600 border-slate-200', bar: 'bg-slate-300', val: '—', sub: 'tarih yok', pct: 0 };
-    if (diff < 0) return { border: 'border-l-rose-500', badge: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500', val: `${Math.abs(diff)}`, sub: 'gün geçti', pct: 100 };
-    if (diff === 0) return { border: 'border-l-amber-500', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: 'Bugün', sub: 'bitiyor', pct: 100 };
-    if (diff <= 30) return { border: 'border-l-amber-500', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: `${diff}`, sub: 'gün var', pct: 85 };
-    if (diff <= 90) return { border: 'border-l-indigo-500', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', bar: 'bg-indigo-500', val: `${diff}`, sub: 'gün var', pct: 60 };
-    return { border: 'border-l-emerald-500', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500', val: `${diff}`, sub: 'gün var', pct: 35 };
+  function themeForItem(item) {
+    const diff = item.diff;
+    let elapsedPct = 40;
+    if (item.startDate && item.endDate && item.endDate > item.startDate) {
+      const total = Math.max(1, (item.endDate - item.startDate) / 86400000);
+      const elapsed = (Date.now() - item.startDate.getTime()) / 86400000;
+      elapsedPct = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
+    }
+
+    if (diff == null) {
+      return { border: 'border-l-slate-300', rank: 'bg-slate-100 text-slate-600', badge: 'bg-slate-100 text-slate-600 border-slate-200', bar: 'bg-slate-300', val: '—', sub: 'tarih yok', pct: 0 };
+    }
+    if (diff < 0) {
+      return { border: 'border-l-rose-500', rank: 'bg-rose-100 text-rose-700', badge: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500', val: `${Math.abs(diff)}`, sub: 'gün geçti', pct: 100 };
+    }
+    if (diff === 0) {
+      return { border: 'border-l-amber-500', rank: 'bg-amber-100 text-amber-800', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: 'Bugün', sub: 'bitiyor', pct: 100 };
+    }
+    if (diff <= 30) {
+      return { border: 'border-l-amber-500', rank: 'bg-amber-100 text-amber-800', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: `${diff}`, sub: 'gün var', pct: Math.max(elapsedPct, 85) };
+    }
+    if (diff <= 90) {
+      return { border: 'border-l-indigo-500', rank: 'bg-indigo-100 text-indigo-700', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', bar: 'bg-indigo-500', val: `${diff}`, sub: 'gün var', pct: elapsedPct };
+    }
+    return { border: 'border-l-emerald-500', rank: 'bg-emerald-100 text-emerald-700', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500', val: `${diff}`, sub: 'gün var', pct: elapsedPct };
   }
 
   function render() {
@@ -274,16 +381,23 @@
 
     const header = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
-          <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen tutar</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-            <button type="button" data-ov-sort="order" class="px-2.5 py-1 rounded-lg cursor-pointer ${sortMode === 'order' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Sıra</button>
-            <button type="button" data-ov-sort="days" class="px-2.5 py-1 rounded-lg cursor-pointer ${sortMode === 'days' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">En Yakın Bitiş</button>
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+            </svg>
           </div>
-          <button type="button" data-nav-contracts class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">Tüm Sözleşmeler</button>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
+            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen tutar</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+            <button type="button" data-ov-sort="order" class="px-2.5 py-1 rounded-lg cursor-pointer transition ${sortMode === 'order' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}">Sıra (1-${totalCount || 'N'})</button>
+            <button type="button" data-ov-sort="days" class="px-2.5 py-1 rounded-lg cursor-pointer transition ${sortMode === 'days' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}">En Yakın Bitiş</button>
+          </div>
+          <button type="button" data-nav-contracts class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer transition">Tüm Sözleşmeler</button>
         </div>
       </div>
     `;
@@ -295,20 +409,20 @@
 
     const kpis = `
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-        <div class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-          <div class="text-[11px] text-slate-500">Toplam İş</div>
-          <div class="text-lg font-extrabold text-slate-900 tabular-nums">${totalCount}</div>
+        <div class="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5">
+          <div class="text-[11px] font-medium text-slate-500">Toplam İş</div>
+          <div class="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">${totalCount}</div>
         </div>
         <div class="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
-          <div class="text-[11px] text-amber-700">Yaklaşan (≤ 30 gün)</div>
-          <div class="text-lg font-extrabold text-amber-800 tabular-nums">${criticalCount}</div>
+          <div class="text-[11px] font-medium text-amber-700">Yaklaşan (≤ 30 gün)</div>
+          <div class="text-lg font-extrabold text-amber-800 tabular-nums mt-0.5">${criticalCount}</div>
         </div>
         <div class="rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2.5">
-          <div class="text-[11px] text-rose-700">Süresi Geçen</div>
-          <div class="text-lg font-extrabold text-rose-700 tabular-nums">${overdueCount}</div>
+          <div class="text-[11px] font-medium text-rose-700">Süresi Geçen</div>
+          <div class="text-lg font-extrabold text-rose-700 tabular-nums mt-0.5">${overdueCount}</div>
         </div>
         <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
-          <div class="text-[11px] text-emerald-700">Toplam Ödenen (%${overallPct})</div>
+          <div class="text-[11px] font-medium text-emerald-700">Toplam Ödenen (%${overallPct})</div>
           <div class="text-sm font-extrabold text-emerald-800 tabular-nums mt-1 truncate">${esc(fmtMoneyCompact(totalPaidAll))}</div>
         </div>
       </div>
@@ -316,43 +430,46 @@
 
     const cards = items
       .map((c) => {
-        const t = themeForDiff(c.diff);
+        const t = themeForItem(c);
         const dateText = c.latestDate ? fmtDateTR(c.latestDate) : 'Tarih girilmemiş';
-        const dateSub = c.latestAmount != null ? `Son: ${fmtMoneyCompact(c.latestAmount)}` : c.count ? `${c.count} hakediş` : 'Kayıt yok';
+        const dateSub = c.latestAmount != null ? `Son hakediş: ${fmtMoneyCompact(c.latestAmount)}` : c.count ? `${c.count} hakediş kaydı` : 'Hakediş kaydı yok';
 
         return `
-          <div class="rounded-2xl border border-slate-200 border-l-4 ${t.border} bg-white p-4 flex flex-col justify-between gap-3">
+          <div class="rounded-2xl border border-slate-200 border-l-4 ${t.border} bg-white hover:shadow-md hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
             <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <div class="text-xs font-bold text-indigo-600">#${esc(c.orderNo)} · ${esc(c.contractor)}</div>
-                <div class="text-sm font-bold text-slate-900 leading-snug mt-0.5 line-clamp-2" title="${esc(c.name)}">${esc(c.name)}</div>
+              <div class="flex items-start gap-3 min-w-0">
+                <div class="w-8 h-8 rounded-xl ${t.rank} font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">${esc(c.orderNo)}</div>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold text-slate-900 leading-snug line-clamp-2" title="${esc(c.name)}">${esc(c.name)}</div>
+                  <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(c.contractor)}</div>
+                </div>
               </div>
-              <div class="shrink-0 min-w-[76px] px-2.5 py-1.5 rounded-xl border ${t.badge} text-center">
+              <div class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border ${t.badge} text-center">
                 <div class="text-base font-extrabold leading-none tabular-nums">${esc(t.val)}</div>
                 <div class="text-[10px] font-semibold mt-1">${esc(t.sub)}</div>
               </div>
             </div>
 
             <div>
-              <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                <span>${esc(c.startDate ? `Başl: ${fmtDateTR(c.startDate)}` : c.duration || 'Süre')}</span>
-                <span class="font-medium text-slate-700">${esc(c.endDate ? `Bitiş: ${fmtDateTR(c.endDate)}` : 'Bitiş yok')}</span>
+              <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5 gap-2">
+                <span class="truncate">${esc(c.startDate ? `Başl: ${fmtDateTR(c.startDate)}` : (c.duration ? `Süre: ${c.duration}` : 'Zaman İlerlemesi'))}</span>
+                <span class="font-medium text-slate-700 whitespace-nowrap">${esc(c.endDate ? `Bitiş: ${fmtDateTR(c.endDate)}` : 'Bitiş girilmemiş')}</span>
               </div>
               <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full ${t.bar} rounded-full" style="width:${t.pct}%"></div>
+                <div class="h-full ${t.bar} rounded-full transition-all duration-300" style="width:${t.pct}%"></div>
               </div>
             </div>
 
             <div class="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-100">
-              <div class="rounded-xl bg-slate-50 px-3 py-2">
-                <div class="text-[10px] font-semibold text-slate-500">Son Hakediş Tarihi</div>
-                <div class="text-xs font-bold text-slate-900 tabular-nums mt-0.5">${esc(dateText)}</div>
-                <div class="text-[10px] text-slate-400 truncate">${esc(dateSub)}</div>
+              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
+                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Tarihi</div>
+                <div class="text-xs font-bold ${c.latestDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">${esc(dateText)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(dateSub)}</div>
               </div>
-              <div class="rounded-xl bg-slate-50 px-3 py-2">
-                <div class="text-[10px] font-semibold text-slate-500">Toplam Ödenen</div>
-                <div class="text-xs font-bold text-indigo-700 tabular-nums mt-0.5">${esc(fmtMoneyExact(c.totalPaid))}</div>
-                <div class="text-[10px] text-slate-400">Toplamın %${c.paidPct}'i</div>
+              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
+                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Toplam Ödenen Hakediş Tutarı</div>
+                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate">${esc(fmtMoneyExact(c.totalPaid))}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">Toplamın %${c.paidPct}'i</div>
               </div>
             </div>
           </div>
@@ -382,7 +499,7 @@
     const s = summarizeHakedisler(items);
     if (s) {
       modalCache.set(activeModalName, s);
-      saveModalCache();
+      saveCaches();
       render();
     }
   }
@@ -416,7 +533,7 @@
     }
   });
 
-  loadModalCache();
+  loadCaches();
   document.addEventListener('DOMContentLoaded', () => {
     const tbody = document.querySelector('#contractsTableSection tbody');
     if (tbody && tbody.dataset.ovObs !== '1') {
