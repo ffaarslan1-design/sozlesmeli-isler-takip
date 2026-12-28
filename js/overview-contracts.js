@@ -1,6 +1,7 @@
 (function () {
   'use strict';
 
+  const CONTRACTS_STORAGE_KEY = 'sozlesmeli_isler_data_v2';
   const MODAL_PAY_STORAGE_KEY = 'kky_ov_modal_payments_v1';
 
   let sortMode = 'order';
@@ -225,6 +226,20 @@
     };
   }
 
+  function getStorageContracts() {
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      if (!storage) continue;
+      try {
+        const raw = storage.getItem(CONTRACTS_STORAGE_KEY);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed?.contracts) && parsed.contracts.length > 0) return parsed.contracts;
+      } catch (_) {}
+    }
+    return [];
+  }
+
   function getMemoryContracts() {
     const api = window.KKYContracts;
     const candidates = [
@@ -238,7 +253,9 @@
       api?.contracts,
       api?.state?.contracts
     ];
-    return candidates.find((v) => Array.isArray(v) && v.length > 0) || [];
+    const mem = candidates.find((v) => Array.isArray(v) && v.length > 0);
+    if (mem) return mem;
+    return getStorageContracts();
   }
 
   function upsertPaymentSummary(map, key, row, fallbackSeq = 0) {
@@ -342,6 +359,7 @@
   }
 
   function restoreModalFallbackCache() {
+    modalPaymentCache.clear();
     try {
       const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
       Object.entries(raw).forEach(([key, val]) => {
@@ -376,82 +394,6 @@
     } catch (_) {}
   }
 
-  function readAllFromIndexedDB() {
-    return new Promise((resolve) => {
-      const out = [];
-      if (!window.indexedDB || typeof indexedDB.databases !== 'function') {
-        resolve(out);
-        return;
-      }
-
-      indexedDB.databases().then((dbs) => {
-        if (!Array.isArray(dbs) || !dbs.length) {
-          resolve(out);
-          return;
-        }
-
-        let pending = dbs.length;
-        dbs.forEach((dbInfo) => {
-          const name = dbInfo?.name;
-          if (!name) {
-            if (--pending === 0) resolve(out);
-            return;
-          }
-
-          let req;
-          try {
-            req = indexedDB.open(name);
-          } catch (_) {
-            if (--pending === 0) resolve(out);
-            return;
-          }
-
-          req.onerror = () => {
-            if (--pending === 0) resolve(out);
-          };
-
-          req.onsuccess = () => {
-            const db = req.result;
-            const stores = [...db.objectStoreNames];
-            if (!stores.length) {
-              db.close();
-              if (--pending === 0) resolve(out);
-              return;
-            }
-
-            let storePending = stores.length;
-            stores.forEach((storeName) => {
-              try {
-                const tx = db.transaction(storeName, 'readonly');
-                const st = tx.objectStore(storeName);
-                const getAllReq = st.getAll();
-                getAllReq.onsuccess = () => {
-                  const rows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
-                  rows.forEach((r) => out.push({ storeName, row: r }));
-                  if (--storePending === 0) {
-                    db.close();
-                    if (--pending === 0) resolve(out);
-                  }
-                };
-                getAllReq.onerror = () => {
-                  if (--storePending === 0) {
-                    db.close();
-                    if (--pending === 0) resolve(out);
-                  }
-                };
-              } catch (_) {
-                if (--storePending === 0) {
-                  db.close();
-                  if (--pending === 0) resolve(out);
-                }
-              }
-            });
-          };
-        });
-      }).catch(() => resolve(out));
-    });
-  }
-
   async function fetchRemoteData(force = false) {
     if (!force && remoteCache && Date.now() - remoteFetchedAt < 15000) {
       return remoteCache;
@@ -461,19 +403,20 @@
     const contractsByName = new Map();
     const paymentsMap = new Map();
 
-    // 1. IndexedDB kayıtlarını tara
-    const idbItems = await readAllFromIndexedDB();
-    idbItems.forEach(({ row }, idx) => {
+    // 1. Local/Session Storage ana kaynağı (sozlesmeli_isler_data_v2)
+    const storageList = getStorageContracts();
+    storageList.forEach((row, idx) => {
       if (!row || typeof row !== 'object') return;
-      const name = pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']);
-      if (name && (Array.isArray(row.payments) || row.contract_amount != null || row.end_date != null)) {
-        if (row.id != null) contractsById.set(String(row.id), row);
-        contractsByName.set(normText(name), row);
+      if (row.id != null) contractsById.set(String(row.id), row);
+      const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+      if (n) contractsByName.set(n, row);
+      const emb = extractEmbeddedPaymentInfo(row);
+      if (emb) {
+        if (row.id != null) paymentsMap.set(`id:${row.id}`, emb);
+        if (n) paymentsMap.set(`name:${n}`, emb);
       }
       const cid = pickFirst(row, CONTRACT_ID_KEYS);
-      if (cid) {
-        upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
-      }
+      if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
     });
 
     // 2. KKYDb varsa çek
@@ -1064,6 +1007,14 @@
       document.getElementById('kkyOverviewSection')?.classList.add('hidden');
       document.getElementById('contractsStatsSection')?.classList.remove('hidden');
       document.getElementById('contractsTableSection')?.classList.remove('hidden');
+    }
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === CONTRACTS_STORAGE_KEY || e.key === MODAL_PAY_STORAGE_KEY) {
+      remoteCache = null;
+      restoreModalFallbackCache();
+      scheduleRender(true);
     }
   });
 
