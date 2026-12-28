@@ -13,7 +13,7 @@
           key: 'module',
           label: 'Modül',
           type: 'select',
-          options: ['', 'FI/FKYS', 'CO', 'MM/MSKYS', 'SD/İYBS','PM/ABYS', 'HR/İKYS',  'BASIS', 'BW/YBS' ]
+          options: ['', 'FI/FKYS', 'CO', 'MM/MSKYS', 'SD/İYBS', 'PM/ABYS', 'HR/İKYS', 'BASIS', 'BW/YBS']
         },
         { key: 'email', label: 'E-posta', type: 'text' },
         { key: 'phone', label: 'Telefon', type: 'text' },
@@ -323,6 +323,10 @@
         payload[f.key] = String(val).trim();
       }
     });
+    if (currentModule === 'personnel') {
+      payload.module = payload.module || null;
+      payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
+    }
     return payload;
   }
 
@@ -362,8 +366,13 @@
 
     const delBtn = e.target.closest('[data-mod-del]');
     if (delBtn) {
-      await window.KKYModules.removeItem(currentModule, delBtn.dataset.modDel);
-      renderTable();
+      const id = delBtn.dataset.modDel;
+      const res = currentModule === 'personnel'
+        ? await window.KKYPersonnel.remove(id)
+        : await window.KKYModules.removeItem(currentModule, id);
+      if (res?.ok !== false) {
+        renderTable();
+      }
     }
   });
 
@@ -374,11 +383,15 @@
     const schema = SCHEMAS[currentModule];
     const payload = readPayload(schema);
 
-    const res = editingId
-      ? await window.KKYModules.updateItem(currentModule, editingId, payload)
-      : await window.KKYModules.createItem(currentModule, payload);
+    const res = currentModule === 'personnel'
+      ? (editingId
+          ? await window.KKYPersonnel.update(editingId, payload)
+          : await window.KKYPersonnel.create(payload))
+      : (editingId
+          ? await window.KKYModules.updateItem(currentModule, editingId, payload)
+          : await window.KKYModules.createItem(currentModule, payload));
 
-    if (res?.ok) {
+    if (res?.ok !== false) {
       closeModal();
       renderTable();
     }
@@ -400,3 +413,11 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
+```[cite: 4]
+
+### Neyi Değiştirdim
+* `submit` bloğunda `currentModule === 'personnel'` için `KKYPersonnel.update` / `KKYPersonnel.create` çağrılıyor[cite: 4].
+* `data-mod-del` bloğunda `currentModule === 'personnel'` için `KKYPersonnel.remove(id)` çağrılıyor[cite: 4].
+* `readPayload` içinde `module` boşsa `null` gönderilip `status === 'Pasif'` ise `is_active: false` set ediliyor[cite: 4].
+
+Dosyayı kaydedip **Ctrl + Shift + R** ile yenile; bir kayıt ekleyip silmeyi dene. Hâlâ çalışmazsa `KKYPersonnel.create` / `remove` dönüşünde `ok` alanının nasıl döndüğünü kontrol etmek için `js/personnel.js`'yi paylaşabilirsin.
