@@ -28,6 +28,28 @@
         statusBadge(r.status || (r.is_active === false ? 'Pasif' : 'Aktif'))
       ]
     },
+    applications: {
+      title: 'Uygulama ve Sistemler',
+      subtitle: 'KKY kapsamındaki kayıtlı uygulamalar ve servisler',
+      columns: ['Uygulama', 'Kategori', 'Teknik Sorumlu', 'Durum', 'Canlıya Geçiş', 'İşlemler'],
+      fields: [
+        { key: 'name', label: 'Uygulama Adı *', type: 'text', required: true },
+        { key: 'category', label: 'Kategori', type: 'text' },
+        { key: 'technical_responsible', label: 'Teknik Sorumlu', type: 'text' },
+        { key: 'business_owner', label: 'İş Birimi / Sahibi', type: 'text' },
+        { key: 'technology', label: 'Teknoloji', type: 'text' },
+        { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'Bakımda', 'Geliştirmede', 'Pasif'] },
+        { key: 'go_live_date', label: 'Canlıya Geçiş Tarihi', type: 'date' },
+        { key: 'description', label: 'Açıklama', type: 'textarea' }
+      ],
+      rowCells: (r) => [
+        esc(r.name || '-'),
+        esc(r.category || '-'),
+        esc(r.technical_responsible || '-'),
+        statusBadge(r.status || 'Aktif'),
+        esc(formatDate(r.go_live_date))
+      ]
+    },
     projects: {
       title: 'Projeler',
       subtitle: 'Devam eden ve planlanan BT projeleri',
@@ -113,6 +135,7 @@
 
   let currentModule = null;
   let editingId = null;
+  let isSubmitting = false;
 
   function esc(v) {
     const d = document.createElement('div');
@@ -314,7 +337,7 @@
     schema.fields.forEach((f) => {
       const el = document.getElementById(`mod_f_${f.key}`);
       if (!el) return;
-      let val = el.value;
+      const val = el.value;
       if (f.type === 'number') {
         payload[f.key] = val === '' ? 0 : parseInt(val, 10);
       } else if (f.type === 'date' || f.type === 'datetime-local') {
@@ -328,6 +351,12 @@
       payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
     }
     return payload;
+  }
+
+  function notifyError(msg) {
+    console.error('[KKYModulesUI]', msg);
+    if (typeof window.showToast === 'function') window.showToast(msg, 'error');
+    else if (typeof window.KKYToast?.error === 'function') window.KKYToast.error(msg);
   }
 
   document.addEventListener('click', async (e) => {
@@ -367,33 +396,53 @@
     const delBtn = e.target.closest('[data-mod-del]');
     if (delBtn) {
       const id = delBtn.dataset.modDel;
-      const res = currentModule === 'personnel'
-        ? await window.KKYPersonnel.remove(id)
-        : await window.KKYModules.removeItem(currentModule, id);
-      if (res?.ok !== false) {
+      try {
+        const res = currentModule === 'personnel'
+          ? await window.KKYPersonnel?.remove?.(id)
+          : await window.KKYModules?.removeItem?.(currentModule, id);
+        if (res?.ok === false) {
+          notifyError(res.error || 'Kayıt silinemedi.');
+          return;
+        }
         renderTable();
+      } catch (err) {
+        notifyError(err?.message || 'Silme sırasında hata oluştu.');
       }
     }
   });
 
   document.getElementById('moduleForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!currentModule) return;
+    if (!currentModule || isSubmitting) return;
 
     const schema = SCHEMAS[currentModule];
     const payload = readPayload(schema);
+    const submitBtn = e.currentTarget.querySelector('[type="submit"]');
 
-    const res = currentModule === 'personnel'
-      ? (editingId
-          ? await window.KKYPersonnel.update(editingId, payload)
-          : await window.KKYPersonnel.create(payload))
-      : (editingId
-          ? await window.KKYModules.updateItem(currentModule, editingId, payload)
-          : await window.KKYModules.createItem(currentModule, payload));
+    isSubmitting = true;
+    if (submitBtn) submitBtn.disabled = true;
 
-    if (res?.ok !== false) {
+    try {
+      const res = currentModule === 'personnel'
+        ? (editingId
+            ? await window.KKYPersonnel?.update?.(editingId, payload)
+            : await window.KKYPersonnel?.create?.(payload))
+        : (editingId
+            ? await window.KKYModules?.updateItem?.(currentModule, editingId, payload)
+            : await window.KKYModules?.createItem?.(currentModule, payload));
+
+      if (res?.ok === false) {
+        notifyError(res.error || 'Kayıt kaydedilemedi.');
+        return;
+      }
+
       closeModal();
       renderTable();
+    } catch (err) {
+      notifyError(err?.message || 'Kaydetme sırasında hata oluştu.');
+    } finally {
+      isSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -413,4 +462,3 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-
