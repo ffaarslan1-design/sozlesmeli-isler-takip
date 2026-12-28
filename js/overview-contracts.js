@@ -87,10 +87,19 @@
     const s = String(val).trim();
     if (!s || s === '-') return null;
 
-    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (iso) {
-      const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    // YYYY-MM-DD (UTC kayması olmadan yerel tarih)
+    const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymd) {
+      const d = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
       return isNaN(d.getTime()) ? null : d;
+    }
+
+    // ISO timestamp -> yerel takvim gününe çevir (TR/UTC kaymasını önler)
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const rawD = new Date(s);
+      if (!isNaN(rawD.getTime())) {
+        return new Date(rawD.getFullYear(), rawD.getMonth(), rawD.getDate());
+      }
     }
 
     const tr = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
@@ -100,7 +109,15 @@
     }
 
     const d = new Date(s);
-    return isNaN(d.getTime()) ? null : d;
+    return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  function toYMDLocal(d) {
+    if (!d) return null;
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
 
   function formatDateTR(d) {
@@ -250,7 +267,7 @@
       const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
       Object.entries(raw).forEach(([key, val]) => {
         if (!val || typeof val !== 'object') return;
-        const d = val.latestDate ? parseDate(val.latestDate) : null;
+        const d = parseDate(val.latestDateYMD || val.latestDate);
         modalPaymentCache.set(normText(key), {
           latestDate: d,
           latestAmountNum: val.latestAmountNum != null ? Number(val.latestAmountNum) : null,
@@ -268,7 +285,7 @@
         [...modalPaymentCache.entries()].map(([k, v]) => [
           k,
           {
-            latestDate: v.latestDate ? v.latestDate.toISOString() : null,
+            latestDateYMD: v.latestDate ? toYMDLocal(v.latestDate) : null,
             latestAmountNum: v.latestAmountNum ?? null,
             latestSeq: v.latestSeq || 0,
             totalAmountNum: v.totalAmountNum || 0,
@@ -568,14 +585,14 @@
     const dbPay = byId || byName || null;
 
     const latestDate =
-      dbPay?.latestDate ||
       byModal?.latestDate ||
+      dbPay?.latestDate ||
       contract.embeddedPay?.latestDate ||
       null;
 
     const latestAmountNum =
-      dbPay?.latestAmountNum ??
       byModal?.latestAmountNum ??
+      dbPay?.latestAmountNum ??
       contract.embeddedPay?.latestAmountNum ??
       null;
 
@@ -585,7 +602,7 @@
         : dbPay?.totalAmountNum || byModal?.totalAmountNum || contract.embeddedPay?.totalAmountNum || 0;
 
     const count =
-      dbPay?.count || byModal?.count || contract.embeddedPay?.count || contract.paidCount || 0;
+      byModal?.count || dbPay?.count || contract.embeddedPay?.count || contract.paidCount || 0;
 
     return { latestDate, latestAmountNum, totalPaidAmountNum, count };
   }
