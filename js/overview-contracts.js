@@ -2,17 +2,69 @@
   'use strict';
 
   let sortMode = 'order';
-  let resolvedPayTable = null;
-  let payProbeDone = false;
+  let preferredPayTable = null;
   let paymentsCache = null;
   let paymentsFetchedAt = 0;
   let renderTimer = null;
   let renderToken = 0;
 
+  const PAYMENT_TABLE_CANDIDATES = [
+    'contract_payments',
+    'progress_payments',
+    'contract_progress_payments',
+    'hakedis',
+    'hakedisler',
+    'contract_hakedis',
+    'payments',
+    'contract_invoices'
+  ];
+
+  const DATE_KEYS = [
+    'payment_date',
+    'paid_at',
+    'paid_date',
+    'hakedis_tarihi',
+    'odeme_tarihi',
+    'approval_date',
+    'approved_at',
+    'invoice_date',
+    'issue_date',
+    'date',
+    'created_at',
+    'updated_at'
+  ];
+
+  const AMOUNT_KEYS = [
+    'net_amount',
+    'payment_amount',
+    'amount',
+    'hakedis_tutari',
+    'odenen_tutar',
+    'net_tutar',
+    'tutar',
+    'gross_amount',
+    'total'
+  ];
+
+  const CONTRACT_ID_KEYS = [
+    'contract_id',
+    'sozlesme_id',
+    'work_id',
+    'contract_uuid',
+    'agreement_id'
+  ];
+
   function esc(v) {
     const d = document.createElement('div');
     d.textContent = v == null ? '' : String(v);
     return d.innerHTML;
+  }
+
+  function normText(v) {
+    return String(v || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLocaleLowerCase('tr-TR');
   }
 
   function parseDate(val) {
@@ -52,9 +104,14 @@
   function parseMoney(val) {
     if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
     const s = String(val || '').trim();
+    if (!s) return 0;
     const m = s.match(/([\d.]+,\d{1,2}|\d[\d.]*)/);
     if (!m) return 0;
-    const n = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+    const raw = m[1];
+    const normalized = raw.includes(',')
+      ? raw.replace(/\./g, '').replace(',', '.')
+      : raw.replace(/,/g, '');
+    const n = parseFloat(normalized);
     return Number.isFinite(n) ? n : 0;
   }
 
@@ -75,6 +132,14 @@
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
     });
+  }
+
+  function pickFirst(obj, keys) {
+    if (!obj || typeof obj !== 'object') return null;
+    for (const k of keys) {
+      if (obj[k] != null && String(obj[k]).trim() !== '') return obj[k];
+    }
+    return null;
   }
 
   function readCellValue(td) {
@@ -110,14 +175,6 @@
     };
   }
 
-  function pickFirst(obj, keys) {
-    if (!obj) return null;
-    for (const k of keys) {
-      if (obj[k] != null && String(obj[k]).trim() !== '') return obj[k];
-    }
-    return null;
-  }
-
   function getMemoryContracts() {
     const api = window.KKYContracts;
     const candidates = [
@@ -135,8 +192,111 @@
     return found || [];
   }
 
+  function upsertPaymentSummary(map, key, row) {
+    if (!key) return;
+    const k = String(key).trim();
+    if (!k) return;
+
+    const d = parseDate(pickFirst(row, DATE_KEYS));
+    const amt = parseMoney(pickFirst(row, AMOUNT_KEYS));
+    const seq =
+      Number(
+        pickFirst(row, ['hakedis_no', 'payment_no', 'progress_no', 'sequence', 'order_no', 'no'])
+      ) || 0;
+
+    const prev = map.get(k) || {
+      latestDate: null,
+      latestAmountNum: null,
+      latestSeq: 0,
+      totalAmountNum: 0,
+      count: 0
+    };
+
+    prev.count += 1;
+    if (amt > 0) prev.totalAmountNum += amt;
+
+    const isNewer =
+      (d && (!prev.latestDate || d > prev.latestDate)) ||
+      (d && prev.latestDate && d.getTime() === prev.latestDate.getTime() && seq >= prev.latestSeq) ||
+      (!d && !prev.latestDate && seq >= prev.latestSeq);
+
+    if (isNewer) {
+      if (d) prev.latestDate = d;
+      if (seq > 0) prev.latestSeq = seq;
+      if (amt > 0) prev.latestAmountNum = amt;
+    } else if (prev.latestAmountNum == null && amt > 0) {
+      prev.latestAmountNum = amt;
+    }
+
+    map.set(k, prev);
+  }
+
+  function collectApiPayments(map) {
+    const api = window.KKYContracts;
+    if (!api) return false;
+    const fns = [
+      api.getPayments,
+      api.getAllPayments,
+      api.getProgressPayments,
+      api.getHakedisList
+    ];
+    let added = false;
+    for (const fn of fns) {
+      if (typeof fn !== 'function') continue;
+      try {
+        const res = fn.call(api);
+        if (Array.isArray(res) && res.length) {
+          res.forEach((row) => {
+            const cid = pickFirst(row, CONTRACT_ID_KEYS);
+            const cname = pickFirst(row, ['contract_name', 'work_name', 'name']);
+            if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
+            if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
+            added = true;
+          });
+        }
+      } catch (_) {}
+    }
+    return added;
+  }
+
+  async function fetchPaymentsMap(force = false) {
+    if (!force && paymentsCache && Date.now() - paymentsFetchedAt < 15000) {
+      return paymentsCache;
+    }
+
+    const map = new Map();
+    collectApiPayments(map);
+
+    const client = window.supabaseClient || window.supabase;
+    if (client?.from) {
+      const orderedTables = preferredPayTable
+        ? [preferredPayTable, ...PAYMENT_TABLE_CANDIDATES.filter((t) => t !== preferredPayTable)]
+        : PAYMENT_TABLE_CANDIDATES;
+
+      for (const table of orderedTables) {
+        try {
+          const { data, error } = await client.from(table).select('*');
+          if (!error && Array.isArray(data)) {
+            preferredPayTable = table;
+            data.forEach((row) => {
+              const cid = pickFirst(row, CONTRACT_ID_KEYS);
+              const cname = pickFirst(row, ['contract_name', 'work_name', 'name']);
+              if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
+              if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
+            });
+            if (data.length > 0) break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    paymentsCache = map;
+    paymentsFetchedAt = Date.now();
+    return map;
+  }
+
   function extractEmbeddedPaymentInfo(raw) {
-    if (!raw) return { date: null, amountNum: null, count: 0 };
+    if (!raw) return { latestDate: null, latestAmountNum: null, totalAmountNum: 0, count: 0 };
 
     const directDate = parseDate(
       pickFirst(raw, [
@@ -157,131 +317,29 @@
       ])
     );
 
+    const tempMap = new Map();
     const arrays = [raw.payments, raw.progress_payments, raw.hakedisler, raw.hakedis_list];
-    let latestRecord = null;
-    let totalCount = 0;
-
     for (const arr of arrays) {
       if (!Array.isArray(arr)) continue;
-      totalCount += arr.length;
-      for (const p of arr) {
-        const d = parseDate(
-          pickFirst(p, [
-            'payment_date',
-            'paid_at',
-            'hakedis_tarihi',
-            'odeme_tarihi',
-            'approval_date',
-            'date',
-            'created_at'
-          ])
-        );
-        const amt = parseMoney(
-          pickFirst(p, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
-        );
-        if (!latestRecord) {
-          latestRecord = { date: d || null, amountNum: amt > 0 ? amt : null };
-        } else if (d && (!latestRecord.date || d >= latestRecord.date)) {
-          latestRecord = {
-            date: d,
-            amountNum: amt > 0 ? amt : latestRecord.amountNum
-          };
-        } else if (!latestRecord.amountNum && amt > 0) {
-          latestRecord.amountNum = amt;
-        }
-      }
+      arr.forEach((p) => upsertPaymentSummary(tempMap, 'item', p));
     }
 
-    if (latestRecord) {
+    const summary = tempMap.get('item');
+    if (summary) {
       return {
-        date: latestRecord.date || directDate || null,
-        amountNum: latestRecord.amountNum ?? (directAmount > 0 ? directAmount : null),
-        count: totalCount
+        latestDate: summary.latestDate || directDate || null,
+        latestAmountNum: summary.latestAmountNum ?? (directAmount > 0 ? directAmount : null),
+        totalAmountNum: summary.totalAmountNum || 0,
+        count: summary.count || 0
       };
     }
 
     return {
-      date: directDate || null,
-      amountNum: directAmount > 0 ? directAmount : null,
+      latestDate: directDate || null,
+      latestAmountNum: directAmount > 0 ? directAmount : null,
+      totalAmountNum: 0,
       count: 0
     };
-  }
-
-  async function fetchPaymentsMap(force = false) {
-    if (!force && paymentsCache && Date.now() - paymentsFetchedAt < 30000) {
-      return paymentsCache;
-    }
-
-    const client = window.supabaseClient || window.supabase;
-    if (!client?.from) return new Map();
-
-    const tables = resolvedPayTable
-      ? [resolvedPayTable]
-      : payProbeDone
-        ? []
-        : ['contract_payments', 'progress_payments', 'hakedis', 'contract_hakedis', 'payments'];
-
-    const map = new Map();
-    for (const table of tables) {
-      try {
-        const { data, error } = await client.from(table).select('*');
-        if (!error && Array.isArray(data)) {
-          resolvedPayTable = table;
-          data.forEach((row) => {
-            const cid = row.contract_id || row.sozlesme_id || row.work_id;
-            if (!cid) return;
-            const key = String(cid);
-            const d = parseDate(
-              pickFirst(row, [
-                'payment_date',
-                'paid_at',
-                'hakedis_tarihi',
-                'odeme_tarihi',
-                'approval_date',
-                'date',
-                'created_at'
-              ])
-            );
-            const amt = parseMoney(
-              pickFirst(row, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
-            );
-            const seq = Number(row.hakedis_no || row.payment_no || row.sequence || 0) || 0;
-
-            const prev = map.get(key) || {
-              latestDate: null,
-              latestAmountNum: null,
-              latestSeq: 0,
-              totalAmountNum: 0,
-              count: 0
-            };
-
-            prev.count += 1;
-            if (amt > 0) prev.totalAmountNum += amt;
-
-            const isNewer =
-              (d && (!prev.latestDate || d > prev.latestDate)) ||
-              (d && prev.latestDate && d.getTime() === prev.latestDate.getTime() && seq >= prev.latestSeq) ||
-              (!d && !prev.latestDate && seq >= prev.latestSeq);
-
-            if (isNewer) {
-              if (d) prev.latestDate = d;
-              if (seq > 0) prev.latestSeq = seq;
-              if (amt > 0) prev.latestAmountNum = amt;
-            } else if (prev.latestAmountNum == null && amt > 0) {
-              prev.latestAmountNum = amt;
-            }
-
-            map.set(key, prev);
-          });
-          break;
-        }
-      } catch (_) {}
-    }
-
-    payProbeDone = true;
-    paymentsCache = map;
-    paymentsFetchedAt = Date.now();
-    return map;
   }
 
   function findHeaderIndex(headers, patterns, fallbackIdx) {
@@ -293,14 +351,14 @@
     const memList = getMemoryContracts();
     const byName = new Map();
     memList.forEach((item) => {
-      const name = String(pickFirst(item, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '').trim();
-      if (name) byName.set(name.toLocaleLowerCase('tr-TR'), item);
+      const name = normText(pickFirst(item, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+      if (name) byName.set(name, item);
     });
 
     const section = document.getElementById('contractsTableSection');
     const domRows = section ? [...section.querySelectorAll('tbody tr')] : [];
     const headers = section
-      ? [...section.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLocaleLowerCase('tr-TR'))
+      ? [...section.querySelectorAll('thead th')].map((th) => normText(th.textContent))
       : [];
 
     const idxOrder = findHeaderIndex(headers, ['sıra', 'no'], 0);
@@ -322,9 +380,18 @@
           const orderRaw = readCellValue(tds[idxOrder]);
           const orderNo = /^\d+$/.test(orderRaw) ? parseInt(orderRaw, 10) : i + 1;
           const name = readCellValue(tds[idxName]) || '-';
+          const normName = normText(name);
+
+          const rowId =
+            tr.dataset?.id ||
+            tr.dataset?.contractId ||
+            tr.querySelector('[data-id],[data-contract-id]')?.getAttribute('data-id') ||
+            tr.querySelector('[data-contract-id]')?.getAttribute('data-contract-id') ||
+            null;
+
           const raw =
-            byName.get(name.toLocaleLowerCase('tr-TR')) ||
-            memList.find((m) => String(m.id) === String(tr.dataset?.id)) ||
+            (rowId ? memList.find((m) => String(m.id) === String(rowId)) : null) ||
+            byName.get(normName) ||
             memList[i] ||
             null;
 
@@ -342,7 +409,8 @@
             readCellValue(tds[idxAmount]) ||
             (raw?.contract_amount != null ? formatMoneyCompact(Number(raw.contract_amount)) : '-');
           const contractAmountNum =
-            parseMoney(contractAmountStr) || parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
+            parseMoney(contractAmountStr) ||
+            parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
 
           const paidInfo = cleanPaymentCell(tds[idxPaid]);
           const paidAmountNum =
@@ -353,7 +421,8 @@
               : 0;
 
           return {
-            id: tr.dataset?.id || raw?.id || null,
+            id: rowId || raw?.id || null,
+            normName,
             orderNo,
             name,
             contractor:
@@ -377,6 +446,7 @@
     }
 
     return memList.map((raw, i) => {
+      const name = pickFirst(raw, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '-';
       const startDate = parseDate(
         pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi', 'contract_date', 'sozlesme_tarihi'])
       );
@@ -392,8 +462,9 @@
 
       return {
         id: raw?.id || null,
+        normName: normText(name),
         orderNo: i + 1,
-        name: pickFirst(raw, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '-',
+        name,
         contractor: pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) || '-',
         duration: pickFirst(raw, ['duration', 'isin_suresi']) || '',
         startDate,
@@ -408,6 +479,28 @@
         embeddedPay: extractEmbeddedPaymentInfo(raw)
       };
     });
+  }
+
+  function resolvePaymentForContract(contract, paymentsMap) {
+    const byId = contract.id ? paymentsMap.get(`id:${contract.id}`) : null;
+    const byName = contract.normName ? paymentsMap.get(`name:${contract.normName}`) : null;
+    const dbPay = byId || byName || null;
+
+    const latestDate = dbPay?.latestDate || contract.embeddedPay?.latestDate || null;
+    const latestAmountNum =
+      dbPay?.latestAmountNum ??
+      contract.embeddedPay?.latestAmountNum ??
+      (contract.paidAmountNum > 0 ? contract.paidAmountNum : null);
+
+    const totalPaidAmountNum =
+      contract.paidAmountNum > 0
+        ? contract.paidAmountNum
+        : dbPay?.totalAmountNum || contract.embeddedPay?.totalAmountNum || 0;
+
+    const count =
+      dbPay?.count || contract.embeddedPay?.count || contract.paidCount || 0;
+
+    return { latestDate, latestAmountNum, totalPaidAmountNum, count };
   }
 
   function getUrgencyTheme(item) {
@@ -509,15 +602,20 @@
       items.sort((a, b) => a.orderNo - b.orderNo);
     }
 
-    const totalCount = items.length;
-    const criticalCount = items.filter((x) => x.diffDays != null && x.diffDays >= 0 && x.diffDays <= 30).length;
-    const overdueCount = items.filter((x) => x.diffDays != null && x.diffDays < 0).length;
-    const totalPaid = items.reduce((sum, x) => {
-      const dbPay = x.id ? paymentsMap.get(String(x.id)) : null;
-      const amt = x.paidAmountNum > 0 ? x.paidAmountNum : dbPay?.totalAmountNum || 0;
-      return sum + amt;
-    }, 0);
-    const totalContract = items.reduce((sum, x) => sum + (x.contractAmountNum || 0), 0);
+    const enriched = items.map((c) => ({
+      contract: c,
+      pay: resolvePaymentForContract(c, paymentsMap)
+    }));
+
+    const totalCount = enriched.length;
+    const criticalCount = enriched.filter(
+      (x) => x.contract.diffDays != null && x.contract.diffDays >= 0 && x.contract.diffDays <= 30
+    ).length;
+    const overdueCount = enriched.filter(
+      (x) => x.contract.diffDays != null && x.contract.diffDays < 0
+    ).length;
+    const totalPaid = enriched.reduce((sum, x) => sum + (x.pay.totalPaidAmountNum || 0), 0);
+    const totalContract = enriched.reduce((sum, x) => sum + (x.contract.contractAmountNum || 0), 0);
     const overallPct = totalContract > 0 ? Math.min(100, Math.round((totalPaid / totalContract) * 100)) : 0;
 
     const headerHtml = `
@@ -553,7 +651,7 @@
       </div>
     `;
 
-    if (!items.length) {
+    if (!enriched.length) {
       section.innerHTML =
         headerHtml +
         '<div class="py-10 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
@@ -583,25 +681,19 @@
       </div>
     `;
 
-    const cardsHtml = items
-      .map((c) => {
+    const cardsHtml = enriched
+      .map(({ contract: c, pay }) => {
         const theme = getUrgencyTheme(c);
-        const dbPay = c.id ? paymentsMap.get(String(c.id)) : null;
 
-        const latestPayDate = dbPay?.latestDate || c.embeddedPay?.date || null;
-        const latestPayAmount = dbPay?.latestAmountNum ?? c.embeddedPay?.amountNum ?? null;
-        const totalPaidAmountNum = c.paidAmountNum > 0 ? c.paidAmountNum : dbPay?.totalAmountNum || 0;
-        const hakedisCount = dbPay?.count || c.embeddedPay?.count || c.paidCount || 0;
-
-        const payDateText = latestPayDate ? formatDateTR(latestPayDate) : 'Tarih girilmemiş';
+        const payDateText = pay.latestDate ? formatDateTR(pay.latestDate) : 'Tarih girilmemiş';
         const payDateSub =
-          latestPayAmount != null
-            ? `Son hakediş: ${formatMoneyCompact(latestPayAmount)}`
-            : hakedisCount > 0
-              ? `${hakedisCount} hakediş kaydı`
+          pay.latestAmountNum != null
+            ? `Son hakediş: ${formatMoneyCompact(pay.latestAmountNum)}`
+            : pay.count > 0
+              ? `${pay.count} hakediş kaydı`
               : 'Hakediş kaydı yok';
 
-        const totalPaidText = formatMoneyExact(totalPaidAmountNum);
+        const totalPaidText = formatMoneyExact(pay.totalPaidAmountNum);
         const totalPaidSub = `Toplamın %${c.paidPct}'i`;
 
         const endLabel = c.endDate
@@ -644,7 +736,7 @@
             <div class="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-100">
               <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
                 <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Tarihi</div>
-                <div class="text-xs font-bold ${latestPayDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">
+                <div class="text-xs font-bold ${pay.latestDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">
                   ${esc(payDateText)}
                 </div>
                 <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(payDateSub)}</div>
@@ -710,11 +802,21 @@
     window.KKYDashboard.refresh = wrapped;
   }
 
-  window.KKYBus?.on?.('data:loaded', (p) => {
-    if (!p?.module || p.module === 'contracts') scheduleRender(true);
+  ['data:loaded', 'data:changed', 'payments:loaded', 'payments:changed', 'hakedis:changed'].forEach((ev) => {
+    window.KKYBus?.on?.(ev, (p) => {
+      if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
+        scheduleRender(true);
+      }
+    });
   });
-  window.KKYBus?.on?.('data:changed', (p) => {
-    if (!p?.module || p.module === 'contracts') scheduleRender(true);
+
+  window.KKYOverviewContracts = Object.freeze({
+    refresh: () => scheduleRender(true),
+    setPaymentsTable: (tableName) => {
+      preferredPayTable = tableName || null;
+      paymentsCache = null;
+      scheduleRender(true);
+    }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
