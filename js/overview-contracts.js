@@ -7,16 +7,25 @@
     return d.innerHTML;
   }
 
+  function parseDate(val) {
+    if (!val) return null;
+    const s = String(val).trim();
+    const trMatch = s.match(/^(\d{2})[./](\d{2})[./](\d{4})$/);
+    if (trMatch) {
+      return new Date(Number(trMatch[3]), Number(trMatch[2]) - 1, Number(trMatch[1]));
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
   function formatDateTR(val) {
-    if (!val) return '-';
-    const d = new Date(val);
-    return isNaN(d.getTime()) ? String(val).slice(0, 10) : d.toLocaleDateString('tr-TR');
+    const d = parseDate(val);
+    return d ? d.toLocaleDateString('tr-TR') : (val || '-');
   }
 
   function remainingLabel(endDate) {
-    if (!endDate) return { text: '-', cls: 'bg-slate-100 text-slate-600' };
-    const end = new Date(endDate);
-    if (isNaN(end.getTime())) return { text: '-', cls: 'bg-slate-100 text-slate-600' };
+    const end = parseDate(endDate);
+    if (!end) return { text: '-', cls: 'bg-slate-100 text-slate-600' };
 
     const now = new Date();
     const diffDays = Math.ceil((end.setHours(0, 0, 0, 0) - now.setHours(0, 0, 0, 0)) / 86400000);
@@ -33,7 +42,7 @@
     };
   }
 
-  function getContracts() {
+  function getContractsFromMemory() {
     return (
       window.KKYContracts?.getAll?.() ||
       window.KKYState?.contracts ||
@@ -42,12 +51,32 @@
     );
   }
 
+  function getContractsFromDom() {
+    const rows = [...document.querySelectorAll('#contractsTableSection tbody tr')];
+    return rows
+      .map((tr) => {
+        const tds = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
+        if (tds.length < 2) return null;
+        const dates = tds.filter((t) => /\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4}/.test(t));
+        return {
+          name: tds[0],
+          end_date: dates[0] || null,
+          last_progress_date: dates[dates.length - 1] || '-'
+        };
+      })
+      .filter(Boolean);
+  }
+
   function render() {
     const body = document.getElementById('overviewContractsBody');
     if (!body) return;
 
-    const list = getContracts();
+    let list = getContractsFromMemory();
     if (!Array.isArray(list) || list.length === 0) {
+      list = getContractsFromDom();
+    }
+
+    if (!list.length) {
       body.innerHTML = '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
       return;
     }
@@ -94,5 +123,5 @@
     if (!p?.module || p.module === 'contracts') render();
   });
   document.addEventListener('DOMContentLoaded', render);
-  setTimeout(render, 500);
+  setTimeout(render, 800);
 })();
