@@ -14,6 +14,7 @@
   let remoteFetchedAt = 0;
   let renderTimer = null;
   let harvestTimer = null;
+  let retryTimer = null;
   let renderToken = 0;
   let activeModalContractName = '';
 
@@ -448,7 +449,11 @@
   }
 
   async function fetchRemoteData(force = false) {
-    if (!force && remoteCache && Date.now() - remoteFetchedAt < 5000) {
+    const hasPopulatedCache =
+      remoteCache &&
+      (remoteCache.contractsById.size > 0 || remoteCache.paymentsMap.size > 0);
+
+    if (!force && hasPopulatedCache && Date.now() - remoteFetchedAt < 5000) {
       return remoteCache;
     }
 
@@ -858,6 +863,16 @@
       pay: resolvePaymentForContract(c, remote)
     }));
 
+    const missingPayDates = enriched.some((x) => !x.pay.latestDate);
+    if (missingPayDates && (!remote?.contractsById?.size || !getSupabaseClient()?.from)) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        failedTables.clear();
+        remoteCache = null;
+        render(true);
+      }, 650);
+    }
+
     const totalCount = enriched.length;
     const criticalCount = enriched.filter(
       (x) => x.contract.diffDays != null && x.contract.diffDays >= 0 && x.contract.diffDays <= 30
@@ -1092,6 +1107,7 @@
       [150, 500, 1100].forEach((ms) =>
         setTimeout(() => {
           harvestModalPayments();
+          failedTables.clear();
           remoteCache = null;
           render(true);
         }, ms)
@@ -1105,8 +1121,29 @@
     }
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      failedTables.clear();
+      remoteCache = null;
+      scheduleRender(true);
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    failedTables.clear();
+    remoteCache = null;
+    scheduleRender(true);
+  });
+
+  window.addEventListener('hashchange', () => {
+    failedTables.clear();
+    remoteCache = null;
+    scheduleRender(true);
+  });
+
   window.addEventListener('storage', (e) => {
     if (e.key === CONTRACTS_STORAGE_KEY || e.key === MODAL_PAY_STORAGE_KEY) {
+      failedTables.clear();
       remoteCache = null;
       restoreModalFallbackCache();
       scheduleRender(true);
@@ -1116,6 +1153,7 @@
   ['data:loaded', 'data:changed', 'payments:loaded', 'payments:changed', 'hakedis:changed'].forEach((ev) => {
     window.KKYBus?.on?.(ev, (p) => {
       if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
+        failedTables.clear();
         remoteCache = null;
         scheduleRender(true);
       }
@@ -1124,6 +1162,7 @@
 
   window.KKYOverviewContracts = Object.freeze({
     refresh: () => {
+      failedTables.clear();
       remoteCache = null;
       scheduleRender(true);
     },
@@ -1149,7 +1188,7 @@
     scheduleRender(true);
   });
 
-  [400, 1400].forEach((ms) =>
+  [400, 1400, 2600].forEach((ms) =>
     setTimeout(() => {
       hookPaymentsModal();
       observeContractsTable();
