@@ -847,26 +847,21 @@
 
   function scheduleRender(forcePayRefresh = false) {
     clearTimeout(renderTimer);
-    renderTimer = setTimeout(() => render(forcePayRefresh), 80);
+    renderTimer = setTimeout(() => render(forcePayRefresh), 60);
   }
 
   function harvestModalPayments() {
+    const modalEl = document.getElementById('paymentsModal');
     const jobNameEl = document.getElementById('paymentsModalJobName');
     const listEl = document.getElementById('quickPaymentsList');
-    const modalRoot =
-      document.getElementById('paymentsModal') ||
-      document.querySelector('[id*="payment" i][class*="modal" i], [id*="hakedis" i][class*="modal" i], .modal.show, .fixed.inset-0:not(.hidden)') ||
-      document.body;
 
-    const rawTitle =
-      (jobNameEl?.textContent || '').trim() ||
-      (modalRoot.innerText || '').match(/Hakediş Yönetimi\s*[-–:]?\s*([^\n]+)/i)?.[1]?.trim() ||
-      '';
-    if (rawTitle) activeModalContractName = normText(rawTitle.replace(/HAKEDİŞ LİSTESİ.*/i, '').trim());
-    if (!activeModalContractName) return;
+    const rawTitle = (jobNameEl?.textContent || '').trim();
+    if (rawTitle) {
+      activeModalContractName = normText(rawTitle.replace(/HAKEDİŞ LİSTESİ.*/i, '').trim());
+    }
+    if (!activeModalContractName || !listEl) return;
 
-    const container = listEl || modalRoot;
-    const rows = [...container.querySelectorAll('tr, [data-payment-row], .payment-row, > div')];
+    const rows = [...listEl.querySelectorAll('tr, [data-payment-row], .payment-row, > div')];
     const map = new Map();
 
     rows.forEach((r) => {
@@ -880,7 +875,7 @@
     });
 
     if (!map.has('m')) {
-      const dates = [...container.querySelectorAll('input[type="date"]')]
+      const dates = [...listEl.querySelectorAll('input[type="date"]')]
         .map((i) => parseDate(i.value))
         .filter(Boolean)
         .sort((a, b) => b - a);
@@ -890,7 +885,7 @@
     }
 
     const summary = map.get('m');
-    if (summary) {
+    if (summary && (summary.latestDate || summary.totalAmountNum > 0)) {
       const prev = modalPaymentCache.get(activeModalContractName);
       modalPaymentCache.set(activeModalContractName, {
         latestDate: summary.latestDate || prev?.latestDate || null,
@@ -900,13 +895,16 @@
         count: summary.count || prev?.count || 0
       });
       persistModalPaymentCache();
-      scheduleRender(false);
+      render(false);
+    } else if (modalEl && !modalEl.classList.contains('hidden')) {
+      clearTimeout(harvestModalPayments._retry);
+      harvestModalPayments._retry = setTimeout(harvestModalPayments, 250);
     }
   }
 
   function scheduleHarvestModal() {
     clearTimeout(harvestTimer);
-    harvestTimer = setTimeout(harvestModalPayments, 150);
+    harvestTimer = setTimeout(harvestModalPayments, 120);
   }
 
   function hookPaymentsModal() {
@@ -914,7 +912,7 @@
       const origOpen = window.openPaymentsModal;
       const hooked = (...args) => {
         const out = origOpen.apply(window, args);
-        [150, 450, 950].forEach((ms) => setTimeout(harvestModalPayments, ms));
+        [100, 350, 800, 1500].forEach((ms) => setTimeout(harvestModalPayments, ms));
         return out;
       };
       hooked.__ovHooked = true;
@@ -926,7 +924,9 @@
       listEl.dataset.ovObserved = '1';
       new MutationObserver(() => scheduleHarvestModal()).observe(listEl, {
         childList: true,
-        subtree: true
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['value']
       });
     }
   }
@@ -950,6 +950,16 @@
       sortMode = sortBtn.dataset.ovSort === 'days' ? 'days' : 'order';
       render(false);
       return;
+    }
+
+    if (e.target.closest('#paymentsModal button, [data-save-payments], [onclick*="save"]')) {
+      [120, 400, 900].forEach((ms) =>
+        setTimeout(() => {
+          harvestModalPayments();
+          paymentsCache = null;
+          render(true);
+        }, ms)
+      );
     }
 
     if (e.target.closest('[data-nav-contracts]')) {
@@ -1008,9 +1018,12 @@
     scheduleRender(true);
   });
 
-  setTimeout(() => {
-    hookPaymentsModal();
-    observeContractsTable();
-    scheduleRender(false);
-  }, 600);
+  [300, 1000, 2200].forEach((ms) =>
+    setTimeout(() => {
+      hookPaymentsModal();
+      observeContractsTable();
+      harvestModalPayments();
+      render(false);
+    }, ms)
+  );
 })();
