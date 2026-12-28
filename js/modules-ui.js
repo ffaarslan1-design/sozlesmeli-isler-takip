@@ -5,12 +5,16 @@
     personnel: {
       title: 'Personel',
       subtitle: 'Şube personeli ve görev bilgileri',
-      columns: ['Ad Soyad', 'Unvan / Görev', 'Birim', 'Modül', 'E-posta', 'Telefon', 'Durum', 'İşlemler'],
+      columns: ['Ad Soyad', 'Unvan / Görev', 'Modül', 'E-posta', 'Telefon', 'Durum', 'İşlemler'],
       fields: [
         { key: 'full_name', label: 'Ad Soyad *', type: 'text', required: true },
         { key: 'title', label: 'Unvan / Görev', type: 'text' },
-        { key: 'unit', label: 'Birim', type: 'text' },
-        { key: 'module', label: 'Modül', type: 'text' },
+        {
+          key: 'module',
+          label: 'Modül',
+          type: 'select',
+          options: ['', 'FI/FKYS', 'CO', 'MM/MSKYS', 'SD/İYBS','PM/ABYS', 'HR/İKYS',  'BASIS', 'BW/YBS' ]
+        },
         { key: 'email', label: 'E-posta', type: 'text' },
         { key: 'phone', label: 'Telefon', type: 'text' },
         { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'İzinli', 'Pasif'] }
@@ -18,7 +22,6 @@
       rowCells: (r) => [
         esc(r.full_name || r.name || '-'),
         esc(r.title || r.role || '-'),
-        esc(r.unit || '-'),
         esc(r.module || '-'),
         esc(r.email || '-'),
         esc(r.phone || '-'),
