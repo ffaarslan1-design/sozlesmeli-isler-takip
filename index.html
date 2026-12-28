@@ -227,11 +227,6 @@
                     <i class="fa-solid fa-file-excel"></i>
                     <span>Excel / CSV İndir</span>
                 </button>
-                <button id="btnAddNew" type="button"
-                    class="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 shadow-sm transition cursor-pointer">
-                    <i class="fa-solid fa-plus"></i>
-                    <span>Yeni İş Ekle</span>
-                </button>
                 <button id="btnSignOut" type="button"
                     class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 transition cursor-pointer">
                     <i class="fa-solid fa-right-from-bracket"></i>
@@ -289,7 +284,7 @@
         </button>
     </div>
 
-    <!-- Genel Bakış: Modüler Özet Kartları ve Son Hareketler -->
+    <!-- Genel Bakış: Sadece Modüler Özet Kartları ve Son Hareketler -->
     <section data-overview-section id="kkyOverviewSection" class="space-y-4" aria-label="Genel Bakış">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <div data-dashboard-nav="personnel" class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm hover:border-indigo-300 transition cursor-pointer">
@@ -335,15 +330,15 @@
                     <h2 class="text-sm font-bold text-slate-900">Son Sistem Hareketleri</h2>
                     <span class="text-xs text-slate-400">activity_logs</span>
                 </div>
-                <div id="dashboardAuditFeed" class="divide-y divide-slate-100 max-h-40 overflow-y-auto custom-scrollbar">
+                <div id="dashboardAuditFeed" class="divide-y divide-slate-100 max-h-48 overflow-y-auto custom-scrollbar">
                     <div class="text-xs text-slate-400 py-2">Hareketler yükleniyor...</div>
                 </div>
             </div>
         </div>
     </section>
 
-    <!-- 1. Özet İstatistik Kartları (Sözleşmeli İşler) -->
-    <section data-overview-section id="contractsStatsSection" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Özet İstatistikler">
+    <!-- 1. Özet İstatistik Kartları (Sözleşmeli İşler - Sadece Sözleşmeler sekmesinde görünür) -->
+    <section id="contractsStatsSection" class="hidden grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Özet İstatistikler">
         <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-center justify-between">
             <div>
                 <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Toplam Aktif İş</p>
@@ -389,8 +384,8 @@
         </div>
     </section>
 
-    <!-- 2. Sekmeler, Filtreler ve Tablo (Sözleşmeli İşler) -->
-    <section data-overview-section id="contractsTableSection" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+    <!-- 2. Sekmeler, Filtreler ve Tablo (Sözleşmeli İşler - Sadece Sözleşmeler sekmesinde görünür) -->
+    <section id="contractsTableSection" class="hidden bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="px-4 sm:px-5 pt-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-2" role="tablist">
                 <button id="tabActive" type="button" role="tab" aria-selected="true"
@@ -406,9 +401,16 @@
                     <span id="badgeArchiveTab" class="px-2 py-0.5 text-xs font-bold rounded-full bg-slate-200 text-slate-700">0</span>
                 </button>
             </div>
-            <button id="btnRefreshData" type="button" class="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer">
-                <i class="fa-solid fa-rotate"></i> Yenile
-            </button>
+            <div class="flex items-center gap-2 mb-2">
+                <button id="btnAddNew" type="button"
+                    class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 shadow-sm transition cursor-pointer">
+                    <i class="fa-solid fa-plus"></i>
+                    <span>Yeni İş Ekle</span>
+                </button>
+                <button id="btnRefreshData" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer">
+                    <i class="fa-solid fa-rotate"></i> Yenile
+                </button>
+            </div>
         </div>
 
         <div class="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100">
@@ -476,7 +478,7 @@
         </div>
     </section>
 
-    <!-- Modüler Alan Görünümü (Uygulamalar, Projeler, Entegrasyonlar, Görevler, Toplantılar) -->
+    <!-- Modüler Alan Görünümü (Personel, Uygulamalar, Projeler, Entegrasyonlar, Görevler, Toplantılar) -->
     <section id="moduleWorkspace" class="hidden bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -1422,9 +1424,9 @@ create policy "dev_all_access" on public.sozlesmeli_isler
     document.getElementById('btnSignOut').addEventListener('click', () => window.KKYAuth.signOut());
 
     document.addEventListener('click', (e) => {
-        const tabBtn = e.target.closest('[data-module-tab]');
-        if (!tabBtn) return;
-        const key = tabBtn.dataset.moduleTab;
+        const navEl = e.target.closest('[data-module-tab], [data-dashboard-nav]');
+        if (!navEl) return;
+        const key = navEl.dataset.moduleTab || navEl.dataset.dashboardNav;
         if (key === 'contracts') {
             showContractsView();
         } else if (key === 'overview') {
