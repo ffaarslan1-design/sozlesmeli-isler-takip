@@ -21,12 +21,21 @@
     return d ? d.toLocaleDateString('tr-TR') : (val || '-');
   }
 
-  function remainingLabel(endDate) {
+  function calcRemainingFromEnd(endDate, durationText) {
     const end = parseDate(endDate);
-    if (!end) return { text: '-', cls: 'bg-slate-100 text-slate-600' };
+    if (!end) {
+      return {
+        text: durationText ? `${durationText} (Bitiş yok)` : '-',
+        cls: 'bg-slate-100 text-slate-600'
+      };
+    }
 
     const now = new Date();
-    const diffDays = Math.ceil((end.setHours(0, 0, 0, 0) - now.setHours(0, 0, 0, 0)) / 86400000);
+    const diffDays = Math.ceil(
+      (new Date(end.getFullYear(), end.getMonth(), end.getDate()) -
+        new Date(now.getFullYear(), now.getMonth(), now.getDate())) /
+        86400000
+    );
 
     if (diffDays < 0) return { text: `${Math.abs(diffDays)} gün geçti`, cls: 'bg-rose-50 text-rose-700' };
     if (diffDays === 0) return { text: 'Bugün bitiyor', cls: 'bg-amber-50 text-amber-700' };
@@ -40,34 +49,65 @@
     };
   }
 
+  function extractHakedisSummary(cellText, rawRecord) {
+    const dates = [
+      rawRecord?.last_progress_date,
+      rawRecord?.last_payment_date,
+      rawRecord?.last_hakedis_date
+    ]
+      .map(parseDate)
+      .filter(Boolean);
+
+    if (dates.length) {
+      dates.sort((a, b) => b - a);
+      return dates[0].toLocaleDateString('tr-TR');
+    }
+
+    const m = String(cellText || '').match(/(\d+)\s*Hakediş/i);
+    return m ? `${m[1]} Hakediş (Tarih yok)` : '-';
+  }
+
+  function getMemoryContractsByName() {
+    const api = window.KKYContracts;
+    const list =
+      api?.getAll?.() ||
+      api?.getItems?.() ||
+      api?.list ||
+      api?.items ||
+      [];
+    const map = new Map();
+    if (Array.isArray(list)) {
+      list.forEach((item) => {
+        const key = String(item?.name || item?.title || item?.work_name || '').trim();
+        if (key) map.set(key, item);
+      });
+    }
+    return map;
+  }
+
   function getContractsFromDom() {
     const section = document.getElementById('contractsTableSection');
     if (!section) return [];
 
-    const headers = [...section.querySelectorAll('thead th')].map((th) =>
-      th.textContent.trim().toLocaleLowerCase('tr-TR')
-    );
-    const findIdx = (patterns) => headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+    const memMap = getMemoryContractsByName();
+    const rows = [...section.querySelectorAll('tbody tr')];
 
-    let nameIdx = findIdx(['işin adı', 'sözleşme', 'proje', 'ad', 'konu']);
-    const endIdx = findIdx(['bitiş', 'son tarih', 'süre sonu']);
-    const progressIdx = findIdx(['hakediş', 'ödeme', 'ilerleme']);
-
-    return [...section.querySelectorAll('tbody tr')]
+    return rows
       .map((tr) => {
         const tds = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
-        if (!tds.length) return null;
+        if (tds.length < 5) return null;
 
-        if (nameIdx < 0) {
-          const fallback = tds.findIndex((t, i) => t && !/^\d+$/.test(t) && i > 0);
-          nameIdx = fallback >= 0 ? fallback : 0;
-        }
+        const name = tds[1] || '-';
+        const duration = tds[4] || '';
+        const endDate = tds[7] || '';
+        const paymentCell = tds[8] || '';
+        const raw = memMap.get(name) || null;
 
-        const dates = tds.filter((t) => /\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4}/.test(t));
         return {
-          name: tds[nameIdx] || tds[1] || tds[0] || '-',
-          end_date: (endIdx >= 0 ? tds[endIdx] : null) || dates[0] || null,
-          last_progress_date: (progressIdx >= 0 ? tds[progressIdx] : null) || dates[dates.length - 1] || '-'
+          name,
+          end_date: raw?.end_date || endDate,
+          duration: raw?.duration_text || duration,
+          last_progress_text: extractHakedisSummary(paymentCell, raw)
         };
       })
       .filter(Boolean);
@@ -79,21 +119,22 @@
 
     const list = getContractsFromDom();
     if (!list.length) {
-      body.innerHTML = '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
+      body.innerHTML =
+        '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
       return;
     }
 
     body.innerHTML = list
       .slice(0, 8)
       .map((c) => {
-        const rem = remainingLabel(c.end_date);
+        const rem = calcRemainingFromEnd(c.end_date, c.duration);
         return `
           <tr class="hover:bg-slate-50">
             <td class="py-2.5 px-3 font-medium text-slate-900">${esc(c.name)}</td>
             <td class="py-2.5 px-3 whitespace-nowrap">
               <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full ${rem.cls}">${esc(rem.text)}</span>
             </td>
-            <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${esc(formatDateTR(c.last_progress_date))}</td>
+            <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${esc(c.last_progress_text)}</td>
           </tr>
         `;
       })
@@ -113,6 +154,15 @@
       document.getElementById('contractsTableSection')?.classList.remove('hidden');
     }
   });
+
+  if (window.KKYDashboard?.refresh) {
+    const origRefresh = window.KKYDashboard.refresh.bind(window.KKYDashboard);
+    window.KKYDashboard.refresh = (...args) => {
+      const out = origRefresh(...args);
+      render();
+      return out;
+    };
+  }
 
   window.KKYBus?.on?.('data:loaded', (p) => {
     if (!p?.module || p.module === 'contracts') render();
