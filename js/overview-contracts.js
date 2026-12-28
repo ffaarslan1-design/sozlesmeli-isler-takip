@@ -219,8 +219,7 @@
   function extractDatesFromRowText(tds) {
     const found = [];
     tds.forEach((td, idx) => {
-      const txt = (td?.textContent || '').trim();
-      const d = parseDate(txt);
+      const d = parseDate((td?.textContent || '').trim());
       if (d) found.push({ idx, date: d });
     });
     return found;
@@ -258,12 +257,9 @@
         const nName = norm(name);
         const cachedMeta = metaCache.get(nName) || null;
 
-        const orderRaw = String(raw.sira_no || (tds[0]?.textContent || '')).trim();
-        const orderNo = /^\d+$/.test(orderRaw)
-          ? parseInt(orderRaw, 10)
-          : cachedMeta?.orderNo || i + 1;
-
+        const orderNo = i + 1;
         const rowDates = extractDatesFromRowText(tds);
+
         const startDate =
           parseDate(raw.baslangic_tarihi) ||
           parseDate(raw.sozlesme_tarihi) ||
@@ -336,7 +332,7 @@
 
   function themeForItem(item) {
     const diff = item.diff;
-    let elapsedPct = 40;
+    let elapsedPct = 45;
     if (item.startDate && item.endDate && item.endDate > item.startDate) {
       const total = Math.max(1, (item.endDate - item.startDate) / 86400000);
       const elapsed = (Date.now() - item.startDate.getTime()) / 86400000;
@@ -344,21 +340,47 @@
     }
 
     if (diff == null) {
-      return { border: 'border-l-slate-300', rank: 'bg-slate-100 text-slate-600', badge: 'bg-slate-100 text-slate-600 border-slate-200', bar: 'bg-slate-300', val: '—', sub: 'tarih yok', pct: 0 };
+      return {
+        border: 'border-emerald-400',
+        circle: 'bg-emerald-50 text-emerald-700',
+        badge: 'bg-emerald-50/80 text-emerald-700 border-emerald-200',
+        bar: 'bg-emerald-500',
+        val: '—',
+        sub: 'tarih yok',
+        pct: 0
+      };
     }
     if (diff < 0) {
-      return { border: 'border-l-rose-500', rank: 'bg-rose-100 text-rose-700', badge: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500', val: `${Math.abs(diff)}`, sub: 'gün geçti', pct: 100 };
-    }
-    if (diff === 0) {
-      return { border: 'border-l-amber-500', rank: 'bg-amber-100 text-amber-800', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: 'Bugün', sub: 'bitiyor', pct: 100 };
+      return {
+        border: 'border-rose-400',
+        circle: 'bg-rose-50 text-rose-700',
+        badge: 'bg-rose-50/80 text-rose-700 border-rose-200',
+        bar: 'bg-rose-500',
+        val: `${Math.abs(diff)}`,
+        sub: 'gün geçti',
+        pct: 100
+      };
     }
     if (diff <= 30) {
-      return { border: 'border-l-amber-500', rank: 'bg-amber-100 text-amber-800', badge: 'bg-amber-50 text-amber-800 border-amber-200', bar: 'bg-amber-500', val: `${diff}`, sub: 'gün var', pct: Math.max(elapsedPct, 85) };
+      return {
+        border: 'border-amber-400',
+        circle: 'bg-amber-50 text-amber-800',
+        badge: 'bg-amber-50/80 text-amber-800 border-amber-200',
+        bar: 'bg-amber-500',
+        val: diff === 0 ? 'Bugün' : `${diff}`,
+        sub: diff === 0 ? 'bitiyor' : 'gün var',
+        pct: Math.max(elapsedPct, 85)
+      };
     }
-    if (diff <= 90) {
-      return { border: 'border-l-indigo-500', rank: 'bg-indigo-100 text-indigo-700', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', bar: 'bg-indigo-500', val: `${diff}`, sub: 'gün var', pct: elapsedPct };
-    }
-    return { border: 'border-l-emerald-500', rank: 'bg-emerald-100 text-emerald-700', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500', val: `${diff}`, sub: 'gün var', pct: elapsedPct };
+    return {
+      border: 'border-emerald-400',
+      circle: 'bg-emerald-50 text-emerald-700',
+      badge: 'bg-emerald-50/80 text-emerald-700 border-emerald-200',
+      bar: 'bg-emerald-500',
+      val: `${diff}`,
+      sub: 'gün var',
+      pct: elapsedPct
+    };
   }
 
   function render() {
@@ -389,7 +411,7 @@
           </div>
           <div>
             <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
-            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen tutar</p>
+            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen hakediş tutarı</p>
           </div>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
@@ -432,44 +454,44 @@
       .map((c) => {
         const t = themeForItem(c);
         const dateText = c.latestDate ? fmtDateTR(c.latestDate) : 'Tarih girilmemiş';
-        const dateSub = c.latestAmount != null ? `Son hakediş: ${fmtMoneyCompact(c.latestAmount)}` : c.count ? `${c.count} hakediş kaydı` : 'Hakediş kaydı yok';
+        const dateSub = c.count > 0 ? `${c.count} hakediş kaydı` : 'Hakediş kaydı yok';
 
         return `
-          <div class="rounded-2xl border border-slate-200 border-l-4 ${t.border} bg-white hover:shadow-md hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
+          <div class="rounded-2xl border ${t.border} bg-white p-5 flex flex-col justify-between gap-4">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-start gap-3 min-w-0">
-                <div class="w-8 h-8 rounded-xl ${t.rank} font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">${esc(c.orderNo)}</div>
+                <div class="w-8 h-8 rounded-full ${t.circle} font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">${esc(c.orderNo)}</div>
                 <div class="min-w-0">
-                  <div class="text-sm font-bold text-slate-900 leading-snug line-clamp-2" title="${esc(c.name)}">${esc(c.name)}</div>
+                  <div class="text-sm font-bold text-slate-900 leading-snug" title="${esc(c.name)}">${esc(c.name)}</div>
                   <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(c.contractor)}</div>
                 </div>
               </div>
-              <div class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border ${t.badge} text-center">
+              <div class="shrink-0 min-w-[76px] px-3 py-2 rounded-xl border ${t.badge} text-center">
                 <div class="text-base font-extrabold leading-none tabular-nums">${esc(t.val)}</div>
-                <div class="text-[10px] font-semibold mt-1">${esc(t.sub)}</div>
+                <div class="text-[11px] font-medium mt-1">${esc(t.sub)}</div>
               </div>
             </div>
 
             <div>
-              <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5 gap-2">
-                <span class="truncate">${esc(c.startDate ? `Başl: ${fmtDateTR(c.startDate)}` : (c.duration ? `Süre: ${c.duration}` : 'Zaman İlerlemesi'))}</span>
-                <span class="font-medium text-slate-700 whitespace-nowrap">${esc(c.endDate ? `Bitiş: ${fmtDateTR(c.endDate)}` : 'Bitiş girilmemiş')}</span>
+              <div class="flex items-center justify-between text-xs text-slate-500 mb-2 gap-2">
+                <span>${esc(c.startDate ? `Başl: ${fmtDateTR(c.startDate)}` : (c.duration ? `Süre: ${c.duration}` : 'Başl: -'))}</span>
+                <span>${esc(c.endDate ? `Bitiş: ${fmtDateTR(c.endDate)}` : 'Bitiş: -')}</span>
               </div>
               <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full ${t.bar} rounded-full transition-all duration-300" style="width:${t.pct}%"></div>
+                <div class="h-full ${t.bar} rounded-full" style="width:${t.pct}%"></div>
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-100">
-              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
-                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Tarihi</div>
-                <div class="text-xs font-bold ${c.latestDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">${esc(dateText)}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(dateSub)}</div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="rounded-xl bg-slate-50/90 px-4 py-3">
+                <div class="text-xs text-slate-500">Son Hakediş Tarihi</div>
+                <div class="text-sm font-bold text-slate-900 tabular-nums mt-0.5">${esc(dateText)}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">${esc(dateSub)}</div>
               </div>
-              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
-                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Toplam Ödenen Hakediş Tutarı</div>
-                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate">${esc(fmtMoneyExact(c.totalPaid))}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5 truncate">Toplamın %${c.paidPct}'i</div>
+              <div class="rounded-xl bg-slate-50/90 px-4 py-3">
+                <div class="text-xs text-slate-500">Toplam Ödenen Hakediş Tutarı</div>
+                <div class="text-sm font-bold text-indigo-600 tabular-nums mt-0.5">${esc(fmtMoneyExact(c.totalPaid))}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Toplamın %${c.paidPct}'i</div>
               </div>
             </div>
           </div>
