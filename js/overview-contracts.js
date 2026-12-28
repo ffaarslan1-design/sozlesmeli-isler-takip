@@ -42,13 +42,19 @@
     };
   }
 
-  function getContractsFromMemory() {
-    return (
-      window.KKYContracts?.getAll?.() ||
-      window.KKYState?.contracts ||
-      window.contractsData ||
-      []
-    );
+  function getContractsFromApi() {
+    const api = window.KKYContracts;
+    if (!api) return [];
+    const candidates = [
+      api.getAll?.(),
+      api.getItems?.(),
+      api.list,
+      api.items,
+      api.contracts,
+      api.state?.contracts
+    ];
+    const found = candidates.find((v) => Array.isArray(v) && v.length > 0);
+    return found || [];
   }
 
   function getContractsFromDom() {
@@ -71,10 +77,8 @@
     const body = document.getElementById('overviewContractsBody');
     if (!body) return;
 
-    let list = getContractsFromMemory();
-    if (!Array.isArray(list) || list.length === 0) {
-      list = getContractsFromDom();
-    }
+    let list = getContractsFromApi();
+    if (!list.length) list = getContractsFromDom();
 
     if (!list.length) {
       body.innerHTML = '<tr><td colspan="3" class="py-6 text-center text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</td></tr>';
@@ -108,6 +112,13 @@
       .join('');
   }
 
+  function observeContractsTable() {
+    const target = document.querySelector('#contractsTableSection tbody');
+    if (!target) return;
+    const observer = new MutationObserver(() => render());
+    observer.observe(target, { childList: true, subtree: true });
+  }
+
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-nav-contracts]')) {
       document.getElementById('kkyOverviewSection')?.classList.add('hidden');
@@ -116,12 +127,29 @@
     }
   });
 
-  window.KKYBus?.on('data:loaded', (p) => {
+  if (window.KKYDashboard?.refresh) {
+    const origRefresh = window.KKYDashboard.refresh.bind(window.KKYDashboard);
+    window.KKYDashboard.refresh = (...args) => {
+      const out = origRefresh(...args);
+      render();
+      return out;
+    };
+  }
+
+  window.KKYBus?.on?.('data:loaded', (p) => {
     if (!p?.module || p.module === 'contracts') render();
   });
-  window.KKYBus?.on('data:changed', (p) => {
+  window.KKYBus?.on?.('data:changed', (p) => {
     if (!p?.module || p.module === 'contracts') render();
   });
-  document.addEventListener('DOMContentLoaded', render);
-  setTimeout(render, 800);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    observeContractsTable();
+    render();
+  });
+
+  setTimeout(() => {
+    observeContractsTable();
+    render();
+  }, 600);
 })();
