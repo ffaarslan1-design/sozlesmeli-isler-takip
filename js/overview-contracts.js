@@ -251,7 +251,7 @@
       Object.entries(raw).forEach(([key, val]) => {
         if (!val || typeof val !== 'object') return;
         const d = val.latestDate ? parseDate(val.latestDate) : null;
-        modalPaymentCache.set(key, {
+        modalPaymentCache.set(normText(key), {
           latestDate: d,
           latestAmountNum: val.latestAmountNum != null ? Number(val.latestAmountNum) : null,
           latestSeq: Number(val.latestSeq) || 0,
@@ -355,12 +355,8 @@
 
     const hasDate = DATE_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
     const hasAmt = AMOUNT_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
-    if (hasDate || hasAmt) {
-      const looksLikePayment =
-        hasDate &&
-        (hasAmt ||
-          Object.keys(obj).some((k) => /hakedis|payment|progress|odeme|invoice/i.test(k)));
-      if (looksLikePayment) out.push(obj);
+    if (hasDate && (hasAmt || Object.keys(obj).some((k) => /hakedis|payment|progress|odeme|invoice/i.test(k)))) {
+      out.push(obj);
     }
 
     Object.values(obj).forEach((v) => {
@@ -894,8 +890,15 @@
     }
 
     const summary = map.get('m');
-    if (summary?.latestDate) {
-      modalPaymentCache.set(activeModalContractName, summary);
+    if (summary) {
+      const prev = modalPaymentCache.get(activeModalContractName);
+      modalPaymentCache.set(activeModalContractName, {
+        latestDate: summary.latestDate || prev?.latestDate || null,
+        latestAmountNum: summary.latestAmountNum ?? prev?.latestAmountNum ?? null,
+        latestSeq: summary.latestSeq || prev?.latestSeq || 0,
+        totalAmountNum: summary.totalAmountNum || prev?.totalAmountNum || 0,
+        count: summary.count || prev?.count || 0
+      });
       persistModalPaymentCache();
       scheduleRender(false);
     }
