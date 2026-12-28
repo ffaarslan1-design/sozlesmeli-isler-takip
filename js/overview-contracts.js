@@ -1,11 +1,14 @@
 (function () {
   'use strict';
 
+  const MODAL_PAY_STORAGE_KEY = 'kky_ov_modal_payments_v1';
+
   let sortMode = 'order';
   let preferredPayTable = null;
   let paymentsCache = null;
   let paymentsFetchedAt = 0;
   let renderTimer = null;
+  let harvestTimer = null;
   let renderToken = 0;
   let activeModalContractName = '';
   const modalPaymentCache = new Map();
@@ -240,6 +243,41 @@
     }
 
     map.set(k, prev);
+  }
+
+  function restoreModalPaymentCache() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
+      Object.entries(raw).forEach(([key, val]) => {
+        if (!val || typeof val !== 'object') return;
+        const d = val.latestDate ? parseDate(val.latestDate) : null;
+        modalPaymentCache.set(key, {
+          latestDate: d,
+          latestAmountNum: val.latestAmountNum != null ? Number(val.latestAmountNum) : null,
+          latestSeq: Number(val.latestSeq) || 0,
+          totalAmountNum: Number(val.totalAmountNum) || 0,
+          count: Number(val.count) || 0
+        });
+      });
+    } catch (_) {}
+  }
+
+  function persistModalPaymentCache() {
+    try {
+      const serialized = Object.fromEntries(
+        [...modalPaymentCache.entries()].map(([k, v]) => [
+          k,
+          {
+            latestDate: v.latestDate ? v.latestDate.toISOString() : null,
+            latestAmountNum: v.latestAmountNum ?? null,
+            latestSeq: v.latestSeq || 0,
+            totalAmountNum: v.totalAmountNum || 0,
+            count: v.count || 0
+          }
+        ])
+      );
+      localStorage.setItem(MODAL_PAY_STORAGE_KEY, JSON.stringify(serialized));
+    } catch (_) {}
   }
 
   function collectApiPayments(map) {
@@ -817,16 +855,22 @@
   }
 
   function harvestModalPayments() {
-    const text = document.body.innerText || '';
-    const titleMatch = text.match(/Hakediş Yönetimi\s+([^\n]+)/i);
-    if (titleMatch?.[1]) activeModalContractName = normText(titleMatch[1]);
-    if (!activeModalContractName) return;
-
+    const jobNameEl = document.getElementById('paymentsModalJobName');
+    const listEl = document.getElementById('quickPaymentsList');
     const modalRoot =
+      document.getElementById('paymentsModal') ||
       document.querySelector('[id*="payment" i][class*="modal" i], [id*="hakedis" i][class*="modal" i], .modal.show, .fixed.inset-0:not(.hidden)') ||
       document.body;
 
-    const rows = [...modalRoot.querySelectorAll('tr, [data-payment-row], .payment-row')];
+    const rawTitle =
+      (jobNameEl?.textContent || '').trim() ||
+      (modalRoot.innerText || '').match(/Hakediş Yönetimi\s*[-–:]?\s*([^\n]+)/i)?.[1]?.trim() ||
+      '';
+    if (rawTitle) activeModalContractName = normText(rawTitle.replace(/HAKEDİŞ LİSTESİ.*/i, '').trim());
+    if (!activeModalContractName) return;
+
+    const container = listEl || modalRoot;
+    const rows = [...container.querySelectorAll('tr, [data-payment-row], .payment-row, > div')];
     const map = new Map();
 
     rows.forEach((r) => {
@@ -840,7 +884,7 @@
     });
 
     if (!map.has('m')) {
-      const dates = [...modalRoot.querySelectorAll('input[type="date"]')]
+      const dates = [...container.querySelectorAll('input[type="date"]')]
         .map((i) => parseDate(i.value))
         .filter(Boolean)
         .sort((a, b) => b - a);
@@ -850,10 +894,16 @@
     }
 
     const summary = map.get('m');
-    if (summary) {
+    if (summary?.latestDate) {
       modalPaymentCache.set(activeModalContractName, summary);
+      persistModalPaymentCache();
       scheduleRender(false);
     }
+  }
+
+  function scheduleHarvestModal() {
+    clearTimeout(harvestTimer);
+    harvestTimer = setTimeout(harvestModalPayments, 150);
   }
 
   function hookPaymentsModal() {
@@ -861,11 +911,20 @@
       const origOpen = window.openPaymentsModal;
       const hooked = (...args) => {
         const out = origOpen.apply(window, args);
-        [200, 500, 1000].forEach((ms) => setTimeout(harvestModalPayments, ms));
+        [150, 450, 950].forEach((ms) => setTimeout(harvestModalPayments, ms));
         return out;
       };
       hooked.__ovHooked = true;
       window.openPaymentsModal = hooked;
+    }
+
+    const listEl = document.getElementById('quickPaymentsList');
+    if (listEl && listEl.dataset.ovObserved !== '1') {
+      listEl.dataset.ovObserved = '1';
+      new MutationObserver(() => scheduleHarvestModal()).observe(listEl, {
+        childList: true,
+        subtree: true
+      });
     }
   }
 
@@ -898,9 +957,14 @@
   });
 
   document.addEventListener('input', (e) => {
-    if (e.target?.closest?.('[id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
-      clearTimeout(harvestModalPayments._t);
-      harvestModalPayments._t = setTimeout(harvestModalPayments, 150);
+    if (e.target?.closest?.('#paymentsModal, #quickPaymentsList, [id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
+      scheduleHarvestModal();
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target?.closest?.('#paymentsModal, #quickPaymentsList, [id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
+      scheduleHarvestModal();
     }
   });
 
@@ -925,12 +989,15 @@
 
   window.KKYOverviewContracts = Object.freeze({
     refresh: () => scheduleRender(true),
+    harvestModal: () => harvestModalPayments(),
     setPaymentsTable: (tableName) => {
       preferredPayTable = tableName || null;
       paymentsCache = null;
       scheduleRender(true);
     }
   });
+
+  restoreModalPaymentCache();
 
   document.addEventListener('DOMContentLoaded', () => {
     hookPaymentsModal();
