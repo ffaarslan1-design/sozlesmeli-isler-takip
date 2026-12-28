@@ -2,9 +2,41 @@
   'use strict';
 
   const TABLE_CONFIGS = [
-    { selector: '#contractsTableSection table', id: 'contracts', keepFirstOrder: true },
-    { selector: '#personnelTableSection table, #personelTableSection table, [data-module="personnel"] table', id: 'personnel', keepFirstOrder: false },
-    { selector: '#integrationsTableSection table, #entegrasyonlarTableSection table, [data-module="integrations"] table', id: 'integrations', keepFirstOrder: false }
+    {
+      selector: [
+        '#contractsTableSection table',
+        '[id*="contract"] table',
+        '[id*="sozlesme"] table',
+        '[data-module="contracts"] table'
+      ].join(', '),
+      id: 'contracts',
+      keepFirstOrder: true
+    },
+    {
+      selector: [
+        '#moduleWorkspace table',
+        '#personnelTableSection table',
+        '#personelTableSection table',
+        '[id*="personnel"] table',
+        '[id*="personel"] table',
+        '[data-module="personnel"] table',
+        '[data-module="personel"] table'
+      ].join(', '),
+      id: 'personnel',
+      keepFirstOrder: false
+    },
+    {
+      selector: [
+        '#integrationsTableSection table',
+        '#entegrasyonlarTableSection table',
+        '[id*="integrat"] table',
+        '[id*="entegrasyon"] table',
+        '[data-module="integrations"] table',
+        '[data-module="entegrasyonlar"] table'
+      ].join(', '),
+      id: 'integrations',
+      keepFirstOrder: false
+    }
   ];
 
   const state = new Map();
@@ -71,16 +103,15 @@
     });
   }
 
-  function sortTable(table, cfg, colIdx) {
+  function sortTable(table, cfg, tableKey, colIdx) {
     const tbody = table.tBodies[0];
     if (!tbody) return;
     const rows = [...tbody.rows];
     if (rows.length < 2) return;
 
-    const key = cfg.id;
-    const prev = state.get(key) || { col: -1, dir: 'desc' };
+    const prev = state.get(tableKey) || { col: -1, dir: 'desc' };
     const dir = prev.col === colIdx && prev.dir === 'asc' ? 'desc' : 'asc';
-    state.set(key, { col: colIdx, dir });
+    state.set(tableKey, { col: colIdx, dir });
 
     rows.sort((ra, rb) => compareValues(getCellValue(ra, colIdx), getCellValue(rb, colIdx), dir));
 
@@ -93,15 +124,22 @@
     });
     tbody.appendChild(frag);
     updateIndicators(table, colIdx, dir);
+
+    if (cfg.id === 'contracts') {
+      window.KKYOverviewContracts?.refresh?.();
+    }
   }
 
-  function enhanceTable(table, cfg) {
+  function enhanceTable(table, cfg, globalIdx) {
     const thead = table.tHead;
-    if (!thead || thead.dataset.kkySortReady === '1') return;
+    if (!thead) return;
     const headerRow = thead.rows[thead.rows.length - 1];
     if (!headerRow) return;
+    if (thead.dataset.kkySortReady === '1' && headerRow.querySelector('.kky-sort-ind')) return;
 
     thead.dataset.kkySortReady = '1';
+    const tableKey = table.id || `${cfg.id}-${globalIdx}`;
+
     [...headerRow.cells].forEach((th, idx) => {
       const label = (th.textContent || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
       if (!label || /işlem|aksiyon|detay|sil|düzenle/.test(label)) return;
@@ -111,19 +149,27 @@
       th.style.userSelect = 'none';
       th.setAttribute('aria-sort', 'none');
 
-      const ind = document.createElement('span');
-      ind.className = 'kky-sort-ind';
-      ind.textContent = '⇅';
-      ind.style.cssText = 'margin-left:6px;font-size:10px;opacity:0.55;';
-      th.appendChild(ind);
+      if (!th.querySelector('.kky-sort-ind')) {
+        const ind = document.createElement('span');
+        ind.className = 'kky-sort-ind';
+        ind.textContent = '⇅';
+        ind.style.cssText = 'margin-left:6px;font-size:10px;opacity:0.55;';
+        th.appendChild(ind);
+      }
 
-      th.addEventListener('click', () => sortTable(table, cfg, idx));
+      if (th.dataset.kkySortBound !== '1') {
+        th.dataset.kkySortBound = '1';
+        th.addEventListener('click', () => sortTable(table, cfg, tableKey, idx));
+      }
     });
   }
 
   function scan() {
+    const allTables = [...document.querySelectorAll('table')];
     TABLE_CONFIGS.forEach((cfg) => {
-      document.querySelectorAll(cfg.selector).forEach((table) => enhanceTable(table, cfg));
+      document.querySelectorAll(cfg.selector).forEach((table) => {
+        enhanceTable(table, cfg, allTables.indexOf(table));
+      });
     });
   }
 
