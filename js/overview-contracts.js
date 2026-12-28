@@ -41,6 +41,13 @@
     'contract_invoices'
   ];
 
+  const NAME_KEYS = ['is_adi', 'isin_adi', 'name', 'title', 'work_name', 'contract_name'];
+  const CONTRACTOR_KEYS = ['yuklenici_firma', 'contractor', 'vendor', 'company', 'firma'];
+  const DURATION_KEYS = ['is_suresi', 'isin_suresi', 'duration'];
+  const AMOUNT_TOTAL_KEYS = ['sozlesme_tutari', 'contract_amount', 'amount'];
+  const START_DATE_KEYS = ['baslangic_tarihi', 'start_date', 'work_start_date', 'sozlesme_tarihi', 'contract_date'];
+  const END_DATE_KEYS = ['bitis_tarihi', 'end_date', 'finish_date', 'expiry_date'];
+
   const DATE_KEYS = [
     'date',
     'payment_date',
@@ -270,10 +277,11 @@
 
     const d = parseDate(pickFirst(row, DATE_KEYS));
     const amt = parseMoney(pickFirst(row, AMOUNT_KEYS));
+    const labelNum = parseInt(String(row.label || '').replace(/\D+/g, ''), 10);
     const seq =
       Number(
         pickFirst(row, ['hakedis_no', 'payment_no', 'progress_no', 'sequence', 'order_no', 'no'])
-      ) || fallbackSeq || 0;
+      ) || (Number.isFinite(labelNum) && labelNum > 0 ? labelNum : fallbackSeq || 0);
 
     if (!d && amt <= 0) return;
 
@@ -314,9 +322,9 @@
     if (!raw) return null;
 
     const arrays = [
+      parseJsonArray(raw.hakedisler),
       parseJsonArray(raw.payments),
       parseJsonArray(raw.progress_payments),
-      parseJsonArray(raw.hakedisler),
       parseJsonArray(raw.hakedis_list),
       parseJsonArray(raw.hakedis_kayitlari)
     ];
@@ -427,7 +435,7 @@
     storageList.forEach((row, idx) => {
       if (!row || typeof row !== 'object') return;
       if (row.id != null) contractsById.set(String(row.id), row);
-      const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+      const n = normText(pickFirst(row, NAME_KEYS));
       if (n) contractsByName.set(n, row);
       const emb = extractEmbeddedPaymentInfo(row);
       if (emb) {
@@ -444,7 +452,7 @@
         if (Array.isArray(list)) {
           list.forEach((row) => {
             if (row?.id != null) contractsById.set(String(row.id), row);
-            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name']));
+            const n = normText(pickFirst(row, NAME_KEYS));
             if (n) contractsByName.set(n, row);
           });
         }
@@ -463,7 +471,7 @@
           preferredContractTable = table;
           data.forEach((row) => {
             if (row?.id != null) contractsById.set(String(row.id), row);
-            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+            const n = normText(pickFirst(row, NAME_KEYS));
             if (n) contractsByName.set(n, row);
           });
           break;
@@ -480,7 +488,7 @@
           preferredPayTable = table;
           data.forEach((row, idx) => {
             const cid = pickFirst(row, CONTRACT_ID_KEYS);
-            const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
+            const cname = pickFirst(row, ['contract_name', 'work_name', 'is_adi', 'name', 'isin_adi']);
             if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
             if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
           });
@@ -503,7 +511,7 @@
     const memList = getMemoryContracts();
     const byName = new Map();
     memList.forEach((item) => {
-      const name = normText(pickFirst(item, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+      const name = normText(pickFirst(item, NAME_KEYS));
       if (name) byName.set(name, item);
     });
 
@@ -555,21 +563,19 @@
           const raw = dbRaw || memRaw || null;
 
           const startDate =
+            parseDate(pickFirst(raw, START_DATE_KEYS)) ||
             parseDate(readCellValue(tds[idxStart])) ||
-            parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi'])) ||
-            parseDate(readCellValue(tds[idxContractDate])) ||
-            parseDate(pickFirst(raw, ['contract_date', 'sozlesme_tarihi']));
+            parseDate(readCellValue(tds[idxContractDate]));
 
           const endDate =
-            parseDate(readCellValue(tds[idxEnd])) ||
-            parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi']));
+            parseDate(pickFirst(raw, END_DATE_KEYS)) ||
+            parseDate(readCellValue(tds[idxEnd]));
 
+          const rawAmountNum = parseMoney(pickFirst(raw, AMOUNT_TOTAL_KEYS));
           const contractAmountStr =
             readCellValue(tds[idxAmount]) ||
-            (raw?.contract_amount != null ? formatMoneyCompact(Number(raw.contract_amount)) : '-');
-          const contractAmountNum =
-            parseMoney(contractAmountStr) ||
-            parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
+            (rawAmountNum > 0 ? formatMoneyCompact(rawAmountNum) : '-');
+          const contractAmountNum = parseMoney(contractAmountStr) || rawAmountNum;
 
           const paidInfo = cleanPaymentCell(tds[idxPaid]);
           const paidAmountNum =
@@ -583,12 +589,9 @@
             id: rowId || raw?.id || null,
             normName,
             orderNo,
-            name,
-            contractor:
-              readCellValue(tds[idxContractor]) ||
-              pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) ||
-              '-',
-            duration: readCellValue(tds[idxDuration]) || pickFirst(raw, ['duration', 'isin_suresi']) || '',
+            name: pickFirst(raw, NAME_KEYS) || name,
+            contractor: pickFirst(raw, CONTRACTOR_KEYS) || readCellValue(tds[idxContractor]) || '-',
+            duration: pickFirst(raw, DURATION_KEYS) || readCellValue(tds[idxDuration]) || '',
             startDate,
             endDate,
             diffDays: endDate ? diffDaysFromToday(endDate) : null,
@@ -605,7 +608,7 @@
     }
 
     return memList.map((memRaw, i) => {
-      const name = pickFirst(memRaw, ['name', 'title', 'work_name', 'contract_name']) || '-';
+      const name = pickFirst(memRaw, NAME_KEYS) || '-';
       const normName = normText(name);
       const dbRaw =
         (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
@@ -613,10 +616,14 @@
         null;
       const raw = dbRaw || memRaw;
 
-      const startDate = parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'contract_date']));
-      const endDate = parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date']));
-      const contractAmountNum = parseMoney(pickFirst(raw, ['contract_amount', 'amount']));
-      const paidAmountNum = parseMoney(pickFirst(raw, ['paid_amount', 'total_paid']));
+      const startDate = parseDate(pickFirst(raw, START_DATE_KEYS));
+      const endDate = parseDate(pickFirst(raw, END_DATE_KEYS));
+      const contractAmountNum = parseMoney(pickFirst(raw, AMOUNT_TOTAL_KEYS));
+      const emb = extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw);
+      const paidAmountNum =
+        parseMoney(pickFirst(raw, ['paid_amount', 'total_paid', 'odenen_tutar'])) ||
+        emb?.totalAmountNum ||
+        0;
       const paidPct =
         contractAmountNum > 0
           ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
@@ -627,17 +634,17 @@
         normName,
         orderNo: i + 1,
         name,
-        contractor: pickFirst(raw, ['contractor', 'vendor', 'company']) || '-',
-        duration: pickFirst(raw, ['duration']) || '',
+        contractor: pickFirst(raw, CONTRACTOR_KEYS) || '-',
+        duration: pickFirst(raw, DURATION_KEYS) || '',
         startDate,
         endDate,
         diffDays: endDate ? diffDaysFromToday(endDate) : null,
         contractAmountStr: formatMoneyCompact(contractAmountNum),
         contractAmountNum,
         paidAmountNum,
-        paidCount: 0,
+        paidCount: emb?.count || 0,
         paidPct,
-        embeddedPay: extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw)
+        embeddedPay: emb
       };
     });
   }
