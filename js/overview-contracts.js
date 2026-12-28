@@ -1,6 +1,14 @@
 (function () {
   'use strict';
 
+  let sortMode = 'order';
+  let resolvedPayTable = null;
+  let payProbeDone = false;
+  let paymentsCache = null;
+  let paymentsFetchedAt = 0;
+  let renderTimer = null;
+  let renderToken = 0;
+
   function esc(v) {
     const d = document.createElement('div');
     d.textContent = v == null ? '' : String(v);
@@ -9,242 +17,631 @@
 
   function parseDate(val) {
     if (!val) return null;
+    if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
     const s = String(val).trim();
-    const tr = s.match(/^(\d{2})[./](\d{2})[./](\d{4})$/);
-    if (tr) return new Date(Number(tr[3]), Number(tr[2]) - 1, Number(tr[1]));
+    if (!s || s === '-') return null;
+
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) {
+      const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+      return isNaN(d.getTime()) ? null : d;
+    }
+
+    const tr = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+    if (tr) {
+      const d = new Date(Number(tr[3]), Number(tr[2]) - 1, Number(tr[1]));
+      return isNaN(d.getTime()) ? null : d;
+    }
+
     const d = new Date(s);
     return isNaN(d.getTime()) ? null : d;
   }
 
-  function formatDateTR(val) {
-    const d = parseDate(val);
-    return d ? d.toLocaleDateString('tr-TR') : null;
+  function formatDateTR(d) {
+    if (!d) return '-';
+    return d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   }
 
-  function parseDurationMonths(text) {
-    const m = String(text || '').match(/(\d+)\s*ay/i);
-    return m ? parseInt(m[1], 10) : null;
-  }
-
-  function computeTimeline(raw, domEnd, domStart, domDuration) {
-    const start = parseDate(raw?.start_date || raw?.contract_date || domStart);
-    let end = parseDate(raw?.end_date || raw?.expiry_date || domEnd);
-    const months = Number(raw?.duration_months) || parseDurationMonths(domDuration);
-
-    if (!end && start && months) {
-      end = new Date(start.getFullYear(), start.getMonth() + months, start.getDate());
-    }
-
+  function diffDaysFromToday(endDate) {
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    if (!end) {
-      return {
-        badgeText: months ? `${months} Ay Süreli` : 'Tarih Girilmemiş',
-        badgeCls: 'bg-slate-100 text-slate-600 border-slate-200',
-        barCls: 'bg-slate-300',
-        percent: 0,
-        detail: 'Bitiş tarihi bekleniyor'
-      };
-    }
-
-    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-    const diffDays = Math.ceil((endDay - today) / 86400000);
-
-    let percent = 50;
-    if (start && endDay > start) {
-      const total = Math.max(1, (endDay - start) / 86400000);
-      const elapsed = (today - start) / 86400000;
-      percent = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
-    } else if (diffDays <= 0) {
-      percent = 100;
-    }
-
-    if (diffDays < 0) {
-      return {
-        badgeText: `${Math.abs(diffDays)} gün geçti`,
-        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
-        barCls: 'bg-rose-500',
-        percent: 100,
-        detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
-      };
-    }
-    if (diffDays <= 30) {
-      return {
-        badgeText: diffDays === 0 ? 'Bugün bitiyor' : `${diffDays} gün kaldı`,
-        badgeCls: 'bg-amber-50 text-amber-700 border-amber-200',
-        barCls: 'bg-amber-500',
-        percent: Math.max(percent, 85),
-        detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
-      };
-    }
-
-    const remMonths = Math.floor(diffDays / 30);
-    const remDays = diffDays % 30;
-    return {
-      badgeText: remDays > 0 ? `${remMonths} ay ${remDays} gün` : `${remMonths} ay kaldı`,
-      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      barCls: 'bg-emerald-500',
-      percent,
-      detail: `Bitiş: ${endDay.toLocaleDateString('tr-TR')}`
-    };
+    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const endUtc = Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+    return Math.round((endUtc - todayUtc) / 86400000);
   }
 
-  function cleanPaymentCell(text) {
-    const raw = String(text || '').replace(/\s+/g, ' ').trim();
-    const amountMatch = raw.match(/₺[\d.,]+/);
+  function parseMoney(val) {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    const s = String(val || '').trim();
+    const m = s.match(/([\d.]+,\d{1,2}|\d[\d.]*)/);
+    if (!m) return 0;
+    const n = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function formatMoneyCompact(num) {
+    if (!Number.isFinite(num) || num <= 0) return '₺0';
+    return num.toLocaleString('tr-TR', {
+      style: 'currency',
+      currency: 'TRY',
+      maximumFractionDigits: 0
+    });
+  }
+
+  function formatMoneyExact(num) {
+    if (!Number.isFinite(num) || num <= 0) return '₺0,00';
+    return num.toLocaleString('tr-TR', {
+      style: 'currency',
+      currency: 'TRY',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function readCellValue(td) {
+    if (!td) return '';
+    const input = td.querySelector('input, select, textarea');
+    if (input && input.value != null && String(input.value).trim() !== '') {
+      return String(input.value).trim();
+    }
+    const datedEl = td.querySelector('[data-date], [data-value]');
+    if (datedEl) {
+      const v = datedEl.getAttribute('data-date') || datedEl.getAttribute('data-value') || '';
+      if (v.trim()) return v.trim();
+    }
+    const attrVal =
+      td.getAttribute('data-date') ||
+      td.getAttribute('data-value') ||
+      td.dataset?.date ||
+      td.dataset?.value ||
+      '';
+    if (attrVal.trim()) return attrVal.trim();
+    return (td.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function cleanPaymentCell(td) {
+    const raw = (td?.textContent || '').replace(/\s+/g, ' ').trim();
+    const amountMatch = raw.match(/₺\s*[\d.,]+/);
     const countMatch = raw.match(/(\d+)\s*Hakediş/i);
+    const amountStr = amountMatch ? amountMatch[0].replace(/\s+/g, '') : '₺0,00';
     return {
-      amount: amountMatch ? amountMatch[0] : '-',
-      countText: countMatch ? `${countMatch[1]} hakediş` : ''
+      amountStr,
+      amountNum: parseMoney(amountStr),
+      count: countMatch ? parseInt(countMatch[1], 10) : 0
     };
   }
 
-  async function fetchLatestPaymentsMap() {
+  function pickFirst(obj, keys) {
+    if (!obj) return null;
+    for (const k of keys) {
+      if (obj[k] != null && String(obj[k]).trim() !== '') return obj[k];
+    }
+    return null;
+  }
+
+  function getMemoryContracts() {
+    const api = window.KKYContracts;
+    const candidates = [
+      api?.getAll?.(),
+      api?.getItems?.(),
+      api?.getList?.(),
+      api?.list,
+      api?.items,
+      api?.rows,
+      api?.data,
+      api?.contracts,
+      api?.state?.contracts
+    ];
+    const found = candidates.find((v) => Array.isArray(v) && v.length > 0);
+    return found || [];
+  }
+
+  function extractEmbeddedLatestPayment(raw) {
+    if (!raw) return { date: null, amountNum: null };
+
+    const directDate = parseDate(
+      pickFirst(raw, [
+        'last_payment_date',
+        'last_progress_date',
+        'last_hakedis_date',
+        'son_hakedis_tarihi',
+        'son_odeme_tarihi'
+      ])
+    );
+    const directAmount = parseMoney(
+      pickFirst(raw, [
+        'last_payment_amount',
+        'last_progress_amount',
+        'last_hakedis_amount',
+        'son_hakedis_tutari',
+        'son_odeme_tutari'
+      ])
+    );
+
+    const arrays = [raw.payments, raw.progress_payments, raw.hakedisler, raw.hakedis_list];
+    let latestRecord = null;
+    for (const arr of arrays) {
+      if (!Array.isArray(arr)) continue;
+      for (const p of arr) {
+        const d = parseDate(
+          pickFirst(p, ['payment_date', 'paid_at', 'hakedis_tarihi', 'odeme_tarihi', 'date', 'approval_date'])
+        );
+        if (d && (!latestRecord || d > latestRecord.date)) {
+          const amt = parseMoney(
+            pickFirst(p, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
+          );
+          latestRecord = { date: d, amountNum: amt > 0 ? amt : null };
+        }
+      }
+    }
+
+    if (latestRecord) {
+      return {
+        date: latestRecord.date,
+        amountNum: latestRecord.amountNum ?? (directAmount > 0 ? directAmount : null)
+      };
+    }
+
+    return {
+      date: directDate,
+      amountNum: directAmount > 0 ? directAmount : null
+    };
+  }
+
+  async function fetchLatestPaymentsMap(force = false) {
+    if (!force && paymentsCache && Date.now() - paymentsFetchedAt < 30000) {
+      return paymentsCache;
+    }
+
     const client = window.supabaseClient || window.supabase;
     if (!client?.from) return new Map();
 
-    const tables = ['contract_payments', 'progress_payments', 'hakedis', 'payments'];
+    const tables = resolvedPayTable
+      ? [resolvedPayTable]
+      : payProbeDone
+        ? []
+        : ['contract_payments', 'progress_payments', 'hakedis', 'contract_hakedis', 'payments'];
+
+    const map = new Map();
     for (const table of tables) {
       try {
         const { data, error } = await client.from(table).select('*');
-        if (!error && Array.isArray(data) && data.length) {
-          const map = new Map();
+        if (!error && Array.isArray(data)) {
+          resolvedPayTable = table;
           data.forEach((row) => {
-            const cid = row.contract_id || row.work_id;
+            const cid = row.contract_id || row.sozlesme_id || row.work_id;
             if (!cid) return;
             const d = parseDate(
-              row.payment_date || row.approval_date || row.paid_at || row.created_at
+              pickFirst(row, [
+                'payment_date',
+                'paid_at',
+                'hakedis_tarihi',
+                'odeme_tarihi',
+                'approval_date',
+                'date',
+                'created_at'
+              ])
             );
-            if (!d) return;
-            const prev = map.get(cid);
-            if (!prev || d > prev) map.set(cid, d);
+            const amt = parseMoney(
+              pickFirst(row, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
+            );
+            const key = String(cid);
+            const prev = map.get(key);
+            if (!prev) {
+              map.set(key, { date: d || null, amountNum: amt > 0 ? amt : null });
+            } else if (d && (!prev.date || d >= prev.date)) {
+              map.set(key, {
+                date: d,
+                amountNum: amt > 0 ? amt : prev.amountNum
+              });
+            }
           });
-          if (map.size) return map;
+          break;
         }
       } catch (_) {}
     }
-    return new Map();
+
+    payProbeDone = true;
+    paymentsCache = map;
+    paymentsFetchedAt = Date.now();
+    return map;
   }
 
-  function getContractsMeta() {
-    const api = window.KKYContracts;
-    const list = api?.getAll?.() || api?.getItems?.() || api?.list || api?.items || [];
+  function findHeaderIndex(headers, patterns, fallbackIdx) {
+    const idx = headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+    return idx >= 0 ? idx : fallbackIdx;
+  }
+
+  function getContractsData() {
+    const memList = getMemoryContracts();
     const byName = new Map();
-    if (Array.isArray(list)) {
-      list.forEach((c) => {
-        const key = String(c?.name || c?.title || c?.work_name || '').trim();
-        if (key) byName.set(key, c);
-      });
-    }
-    return byName;
-  }
+    memList.forEach((item) => {
+      const name = String(pickFirst(item, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '').trim();
+      if (name) byName.set(name.toLocaleLowerCase('tr-TR'), item);
+    });
 
-  function getDomContracts() {
     const section = document.getElementById('contractsTableSection');
-    if (!section) return [];
-    const metaByName = getContractsMeta();
+    const domRows = section ? [...section.querySelectorAll('tbody tr')] : [];
+    const headers = section
+      ? [...section.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLocaleLowerCase('tr-TR'))
+      : [];
 
-    return [...section.querySelectorAll('tbody tr')]
-      .map((tr) => {
-        const tds = [...tr.querySelectorAll('td')].map((td) => td.textContent.trim());
-        if (tds.length < 5) return null;
-        const name = tds[1] || '-';
-        const raw = metaByName.get(name) || null;
-        return {
-          id: raw?.id || null,
-          name,
-          contractor: tds[2] || raw?.contractor || '-',
-          contractAmount: tds[3] || '-',
-          duration: tds[4] || '',
-          startDate: tds[5] || tds[6] || '',
-          endDate: tds[7] || '',
-          payment: cleanPaymentCell(tds[8] || ''),
-          raw
-        };
-      })
-      .filter(Boolean);
+    const idxOrder = findHeaderIndex(headers, ['sıra', 'no'], 0);
+    const idxName = findHeaderIndex(headers, ['işin adı', 'sözleşme adı', 'ad'], 1);
+    const idxContractor = findHeaderIndex(headers, ['yüklenici', 'firma'], 2);
+    const idxAmount = findHeaderIndex(headers, ['sözleşme tutarı', 'tutar'], 3);
+    const idxDuration = findHeaderIndex(headers, ['süresi', 'süre'], 4);
+    const idxContractDate = findHeaderIndex(headers, ['sözleşme tarihi'], 5);
+    const idxStart = findHeaderIndex(headers, ['başlangıç'], 6);
+    const idxEnd = findHeaderIndex(headers, ['bitiş'], 7);
+    const idxPaid = findHeaderIndex(headers, ['ödenen', 'hakediş'], 8);
+
+    if (domRows.length > 0) {
+      return domRows
+        .map((tr, i) => {
+          const tds = [...tr.querySelectorAll('td')];
+          if (tds.length < 4) return null;
+
+          const orderRaw = readCellValue(tds[idxOrder]);
+          const orderNo = /^\d+$/.test(orderRaw) ? parseInt(orderRaw, 10) : i + 1;
+          const name = readCellValue(tds[idxName]) || '-';
+          const raw =
+            byName.get(name.toLocaleLowerCase('tr-TR')) ||
+            memList.find((m) => String(m.id) === String(tr.dataset?.id)) ||
+            memList[i] ||
+            null;
+
+          const startDate =
+            parseDate(readCellValue(tds[idxStart])) ||
+            parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi', 'is_baslangic_tarihi'])) ||
+            parseDate(readCellValue(tds[idxContractDate])) ||
+            parseDate(pickFirst(raw, ['contract_date', 'sozlesme_tarihi']));
+
+          const endDate =
+            parseDate(readCellValue(tds[idxEnd])) ||
+            parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi', 'contract_end_date']));
+
+          const contractAmountStr =
+            readCellValue(tds[idxAmount]) ||
+            (raw?.contract_amount != null ? formatMoneyCompact(Number(raw.contract_amount)) : '-');
+          const contractAmountNum =
+            parseMoney(contractAmountStr) || parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
+
+          const paidInfo = cleanPaymentCell(tds[idxPaid]);
+          const paidAmountNum =
+            paidInfo.amountNum || parseMoney(pickFirst(raw, ['paid_amount', 'total_paid', 'odenen_tutar']));
+          const paidPct =
+            contractAmountNum > 0
+              ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
+              : 0;
+
+          return {
+            id: tr.dataset?.id || raw?.id || null,
+            orderNo,
+            name,
+            contractor:
+              readCellValue(tds[idxContractor]) ||
+              pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) ||
+              '-',
+            duration: readCellValue(tds[idxDuration]) || pickFirst(raw, ['duration', 'isin_suresi']) || '',
+            startDate,
+            endDate,
+            diffDays: endDate ? diffDaysFromToday(endDate) : null,
+            contractAmountStr,
+            contractAmountNum,
+            paidAmountStr: paidInfo.amountStr !== '₺0,00' ? paidInfo.amountStr : formatMoneyExact(paidAmountNum),
+            paidAmountNum,
+            paidCount: paidInfo.count,
+            paidPct,
+            embeddedPay: extractEmbeddedLatestPayment(raw)
+          };
+        })
+        .filter(Boolean);
+    }
+
+    return memList.map((raw, i) => {
+      const startDate = parseDate(
+        pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi', 'contract_date', 'sozlesme_tarihi'])
+      );
+      const endDate = parseDate(
+        pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi', 'contract_end_date'])
+      );
+      const contractAmountNum = parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
+      const paidAmountNum = parseMoney(pickFirst(raw, ['paid_amount', 'total_paid', 'odenen_tutar']));
+      const paidPct =
+        contractAmountNum > 0
+          ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
+          : 0;
+
+      return {
+        id: raw?.id || null,
+        orderNo: i + 1,
+        name: pickFirst(raw, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '-',
+        contractor: pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) || '-',
+        duration: pickFirst(raw, ['duration', 'isin_suresi']) || '',
+        startDate,
+        endDate,
+        diffDays: endDate ? diffDaysFromToday(endDate) : null,
+        contractAmountStr: formatMoneyCompact(contractAmountNum),
+        contractAmountNum,
+        paidAmountStr: formatMoneyExact(paidAmountNum),
+        paidAmountNum,
+        paidCount: 0,
+        paidPct,
+        embeddedPay: extractEmbeddedLatestPayment(raw)
+      };
+    });
   }
 
-  async function render() {
+  function getUrgencyTheme(item) {
+    if (item.diffDays == null) {
+      return {
+        border: 'border-l-slate-300',
+        rankBg: 'bg-slate-100 text-slate-600',
+        pillBg: 'bg-slate-100 text-slate-600 border-slate-200',
+        barCls: 'bg-slate-300',
+        bigVal: '—',
+        bigSub: 'tarih yok',
+        elapsedPct: 0
+      };
+    }
+
+    let elapsedPct = 50;
+    if (item.startDate && item.endDate && item.endDate > item.startDate) {
+      const now = new Date();
+      const total = Math.max(1, (item.endDate - item.startDate) / 86400000);
+      const elapsed = (now - item.startDate) / 86400000;
+      elapsedPct = Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
+    } else if (item.diffDays <= 0) {
+      elapsedPct = 100;
+    }
+
+    if (item.diffDays < 0) {
+      return {
+        border: 'border-l-rose-500',
+        rankBg: 'bg-rose-100 text-rose-700',
+        pillBg: 'bg-rose-50 text-rose-700 border-rose-200',
+        barCls: 'bg-gradient-to-r from-rose-500 to-red-600',
+        bigVal: `${Math.abs(item.diffDays)}`,
+        bigSub: 'gün geçti',
+        elapsedPct: 100
+      };
+    }
+    if (item.diffDays === 0) {
+      return {
+        border: 'border-l-amber-500',
+        rankBg: 'bg-amber-100 text-amber-800',
+        pillBg: 'bg-amber-50 text-amber-800 border-amber-300',
+        barCls: 'bg-gradient-to-r from-amber-400 to-orange-500',
+        bigVal: 'Bugün',
+        bigSub: 'bitiyor',
+        elapsedPct: 100
+      };
+    }
+    if (item.diffDays <= 30) {
+      return {
+        border: 'border-l-amber-500',
+        rankBg: 'bg-amber-100 text-amber-800',
+        pillBg: 'bg-amber-50 text-amber-800 border-amber-200',
+        barCls: 'bg-gradient-to-r from-amber-400 to-orange-500',
+        bigVal: `${item.diffDays}`,
+        bigSub: 'gün var',
+        elapsedPct: Math.max(elapsedPct, 82)
+      };
+    }
+    if (item.diffDays <= 90) {
+      return {
+        border: 'border-l-indigo-500',
+        rankBg: 'bg-indigo-100 text-indigo-700',
+        pillBg: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+        barCls: 'bg-gradient-to-r from-indigo-500 to-blue-500',
+        bigVal: `${item.diffDays}`,
+        bigSub: 'gün var',
+        elapsedPct
+      };
+    }
+    return {
+      border: 'border-l-emerald-500',
+      rankBg: 'bg-emerald-100 text-emerald-700',
+      pillBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      barCls: 'bg-gradient-to-r from-emerald-500 to-teal-500',
+      bigVal: `${item.diffDays}`,
+      bigSub: 'gün var',
+      elapsedPct
+    };
+  }
+
+  async function render(forcePayRefresh = false) {
     const section = document.getElementById('overviewContractsSummary');
     if (!section) return;
 
-    const items = getDomContracts();
-    const paymentsMap = await fetchLatestPaymentsMap();
+    const myToken = ++renderToken;
+    const rawItems = getContractsData();
+    const paymentsMap = await fetchLatestPaymentsMap(forcePayRefresh);
+    if (myToken !== renderToken) return;
+
+    const items = [...rawItems];
+    if (sortMode === 'days') {
+      items.sort((a, b) => {
+        if (a.diffDays == null && b.diffDays == null) return a.orderNo - b.orderNo;
+        if (a.diffDays == null) return 1;
+        if (b.diffDays == null) return -1;
+        return a.diffDays - b.diffDays;
+      });
+    } else {
+      items.sort((a, b) => a.orderNo - b.orderNo);
+    }
+
+    const totalCount = items.length;
+    const criticalCount = items.filter((x) => x.diffDays != null && x.diffDays >= 0 && x.diffDays <= 30).length;
+    const overdueCount = items.filter((x) => x.diffDays != null && x.diffDays < 0).length;
+    const totalPaid = items.reduce((sum, x) => sum + (x.paidAmountNum || 0), 0);
+    const totalContract = items.reduce((sum, x) => sum + (x.contractAmountNum || 0), 0);
+    const overallPct = totalContract > 0 ? Math.min(100, Math.round((totalPaid / totalContract) * 100)) : 0;
 
     const headerHtml = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
-          <p class="text-xs text-slate-500">Kalan süre, ödenen tutar ve son hakediş durumu</p>
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
+            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve son hakediş ödeme tutarı</p>
+          </div>
         </div>
-        <button type="button" data-nav-contracts
-          class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
-          Tüm Sözleşmeler
-        </button>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+            <button type="button" data-ov-sort="order"
+              class="px-2.5 py-1 rounded-lg transition cursor-pointer ${sortMode === 'order' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}">
+              Sıra (1-${totalCount || 'N'})
+            </button>
+            <button type="button" data-ov-sort="days"
+              class="px-2.5 py-1 rounded-lg transition cursor-pointer ${sortMode === 'days' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}">
+              En Yakın Bitiş
+            </button>
+          </div>
+          <button type="button" data-nav-contracts
+            class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition cursor-pointer">
+            Tüm Sözleşmeler
+          </button>
+        </div>
       </div>
     `;
 
     if (!items.length) {
       section.innerHTML =
         headerHtml +
-        '<div class="py-8 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
+        '<div class="py-10 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
       return;
     }
 
-    const cards = items
-      .slice(0, 8)
+    const kpiHtml = `
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <div class="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5">
+          <div class="text-[11px] font-medium text-slate-500">Toplam İş</div>
+          <div class="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">${totalCount}</div>
+        </div>
+        <div class="rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-2.5">
+          <div class="text-[11px] font-medium text-amber-700">Yaklaşan (≤ 30 gün)</div>
+          <div class="text-lg font-extrabold text-amber-800 tabular-nums mt-0.5">${criticalCount}</div>
+        </div>
+        <div class="rounded-xl border border-rose-200/80 bg-rose-50/60 px-3.5 py-2.5">
+          <div class="text-[11px] font-medium text-rose-700">Süresi Geçen</div>
+          <div class="text-lg font-extrabold text-rose-700 tabular-nums mt-0.5">${overdueCount}</div>
+        </div>
+        <div class="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-2.5">
+          <div class="text-[11px] font-medium text-emerald-700">Toplam Ödenen (%${overallPct})</div>
+          <div class="text-sm font-extrabold text-emerald-800 tabular-nums mt-1 truncate" title="${esc(formatMoneyCompact(totalPaid))}">
+            ${esc(formatMoneyCompact(totalPaid))}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const cardsHtml = items
       .map((c) => {
-        const tl = computeTimeline(c.raw, c.endDate, c.startDate, c.duration);
-        const latestPayDate = c.id ? paymentsMap.get(c.id) : null;
-        const hakedisLabel = latestPayDate
-          ? `Son Hakediş: ${latestPayDate.toLocaleDateString('tr-TR')}`
-          : c.payment.countText
-            ? `${c.payment.countText} · Tarih yok`
-            : 'Hakediş tarihi yok';
+        const theme = getUrgencyTheme(c);
+        const dbPay = c.id ? paymentsMap.get(String(c.id)) : null;
+        const latestPayDate = dbPay?.date || c.embeddedPay?.date || null;
+        const lastPayAmount =
+          dbPay?.amountNum ?? c.embeddedPay?.amountNum ?? (c.paidAmountNum > 0 ? c.paidAmountNum : null);
+
+        const payDateText = latestPayDate ? formatDateTR(latestPayDate) : 'Tarih yok';
+        const payAmountText = lastPayAmount != null ? formatMoneyExact(lastPayAmount) : c.paidAmountStr;
+        const payDateSub = c.paidCount > 0 ? `${c.paidCount} hakediş kaydı` : 'Son onay/ödeme';
+        const payAmountSub = `Toplamın %${c.paidPct}'i`;
+
+        const endLabel = c.endDate
+          ? `Bitiş: ${formatDateTR(c.endDate)}`
+          : c.duration
+            ? `Süre: ${c.duration} · Bitiş girilmemiş`
+            : 'Bitiş tarihi girilmemiş';
+
+        const startLabel = c.startDate ? `Başl: ${formatDateTR(c.startDate)}` : '';
 
         return `
-          <div class="group rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-white hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
+          <div class="rounded-2xl border border-slate-200 border-l-4 ${theme.border} bg-white hover:shadow-md hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
             <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <div class="text-sm font-bold text-slate-900 truncate" title="${esc(c.name)}">${esc(c.name)}</div>
-                <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(c.contractor)}</div>
+              <div class="flex items-start gap-3 min-w-0">
+                <div class="w-8 h-8 rounded-xl ${theme.rankBg} font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                  ${esc(c.orderNo)}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold text-slate-900 leading-snug line-clamp-2" title="${esc(c.name)}">${esc(c.name)}</div>
+                  <div class="text-xs text-slate-500 mt-1 truncate">${esc(c.contractor)}</div>
+                </div>
               </div>
-              <span class="shrink-0 px-2.5 py-1 text-[11px] font-semibold rounded-full border ${tl.badgeCls}">
-                ${esc(tl.badgeText)}
-              </span>
+
+              <div class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border ${theme.pillBg} text-center">
+                <div class="text-base font-extrabold leading-none tabular-nums">${esc(theme.bigVal)}</div>
+                <div class="text-[10px] font-semibold mt-1 opacity-90">${esc(theme.bigSub)}</div>
+              </div>
             </div>
 
             <div>
-              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                <div class="h-full ${tl.barCls} rounded-full transition-all" style="width:${tl.percent}%"></div>
+              <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5 gap-2">
+                <span class="truncate">${esc(startLabel || (c.duration ? `Süre: ${c.duration}` : 'Zaman İlerlemesi'))}</span>
+                <span class="font-medium text-slate-700 whitespace-nowrap">${esc(endLabel)}</span>
               </div>
-              <div class="flex items-center justify-between text-[11px] text-slate-500 mt-1.5">
-                <span>${esc(tl.detail)}</span>
-                <span>${esc(c.contractAmount)}</span>
+              <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-full ${theme.barCls} rounded-full transition-all duration-300" style="width:${theme.elapsedPct}%"></div>
               </div>
             </div>
 
-            <div class="pt-2.5 border-t border-slate-200/80 flex items-center justify-between text-xs">
-              <span class="font-semibold text-slate-800">${esc(c.payment.amount)}</span>
-              <span class="text-slate-500">${esc(hakedisLabel)}</span>
+            <div class="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-100">
+              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
+                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Tarihi</div>
+                <div class="text-xs font-bold ${latestPayDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">
+                  ${esc(payDateText)}
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(payDateSub)}</div>
+              </div>
+
+              <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
+                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Ödeme Tutarı</div>
+                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate" title="${esc(payAmountText)}">
+                  ${esc(payAmountText)}
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(payAmountSub)}</div>
+              </div>
             </div>
           </div>
         `;
       })
       .join('');
 
-    section.innerHTML = `${headerHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">${cards}</div>`;
+    section.innerHTML = `${headerHtml}${kpiHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cardsHtml}</div>`;
+  }
+
+  function scheduleRender(forcePayRefresh = false) {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(() => render(forcePayRefresh), 80);
   }
 
   function observeContractsTable() {
     const target = document.querySelector('#contractsTableSection tbody');
-    if (!target) return;
-    new MutationObserver(() => render()).observe(target, { childList: true, subtree: true });
+    if (!target || target.dataset.ovObserved === '1') return;
+    target.dataset.ovObserved = '1';
+    new MutationObserver(() => scheduleRender(false)).observe(target, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['value', 'data-date', 'data-value']
+    });
+    target.addEventListener('change', () => scheduleRender(false));
   }
 
   document.addEventListener('click', (e) => {
+    const sortBtn = e.target.closest('[data-ov-sort]');
+    if (sortBtn) {
+      sortMode = sortBtn.dataset.ovSort === 'days' ? 'days' : 'order';
+      render(false);
+      return;
+    }
+
     if (e.target.closest('[data-nav-contracts]')) {
       document.getElementById('kkyOverviewSection')?.classList.add('hidden');
       document.getElementById('contractsStatsSection')?.classList.remove('hidden');
@@ -252,29 +649,31 @@
     }
   });
 
-  if (window.KKYDashboard?.refresh) {
+  if (window.KKYDashboard?.refresh && !window.KKYDashboard.refresh.__ovWrapped) {
     const origRefresh = window.KKYDashboard.refresh.bind(window.KKYDashboard);
-    window.KKYDashboard.refresh = (...args) => {
+    const wrapped = (...args) => {
       const out = origRefresh(...args);
-      render();
+      scheduleRender(true);
       return out;
     };
+    wrapped.__ovWrapped = true;
+    window.KKYDashboard.refresh = wrapped;
   }
 
   window.KKYBus?.on?.('data:loaded', (p) => {
-    if (!p?.module || p.module === 'contracts') render();
+    if (!p?.module || p.module === 'contracts') scheduleRender(true);
   });
   window.KKYBus?.on?.('data:changed', (p) => {
-    if (!p?.module || p.module === 'contracts') render();
+    if (!p?.module || p.module === 'contracts') scheduleRender(true);
   });
 
   document.addEventListener('DOMContentLoaded', () => {
     observeContractsTable();
-    render();
+    scheduleRender(true);
   });
 
   setTimeout(() => {
     observeContractsTable();
-    render();
+    scheduleRender(false);
   }, 600);
 })();
