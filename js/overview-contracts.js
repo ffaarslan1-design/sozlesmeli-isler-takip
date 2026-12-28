@@ -5,13 +5,21 @@
 
   let sortMode = 'order';
   let preferredPayTable = null;
-  let paymentsCache = null;
-  let paymentsFetchedAt = 0;
+  let preferredContractTable = null;
+  let remoteCache = null;
+  let remoteFetchedAt = 0;
   let renderTimer = null;
   let harvestTimer = null;
   let renderToken = 0;
   let activeModalContractName = '';
   const modalPaymentCache = new Map();
+
+  const CONTRACT_TABLE_CANDIDATES = [
+    'contracts',
+    'kky_contracts',
+    'sozlesmeler',
+    'contract_works'
+  ];
 
   const PAYMENT_TABLE_CANDIDATES = [
     'contract_payments',
@@ -27,6 +35,7 @@
   ];
 
   const DATE_KEYS = [
+    'date',
     'payment_date',
     'paid_at',
     'paid_date',
@@ -42,16 +51,13 @@
     'transaction_date',
     'period_date',
     'donem_tarihi',
-    'tarih',
-    'date',
-    'created_at',
-    'updated_at'
+    'tarih'
   ];
 
   const AMOUNT_KEYS = [
+    'amount',
     'net_amount',
     'payment_amount',
-    'amount',
     'hakedis_tutari',
     'odenen_tutar',
     'net_tutar',
@@ -119,10 +125,7 @@
 
   function toYMDLocal(d) {
     if (!d) return null;
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
   function formatDateTR(d) {
@@ -178,6 +181,17 @@
     return null;
   }
 
+  function parseJsonArray(val) {
+    if (Array.isArray(val)) return val;
+    if (typeof val === 'string' && val.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {}
+    }
+    return [];
+  }
+
   function readCellValue(td) {
     if (!td) return '';
     const input = td.querySelector('input, select, textarea');
@@ -227,8 +241,8 @@
     return candidates.find((v) => Array.isArray(v) && v.length > 0) || [];
   }
 
-  function upsertPaymentSummary(map, key, row) {
-    if (!key) return;
+  function upsertPaymentSummary(map, key, row, fallbackSeq = 0) {
+    if (!key || !row || typeof row !== 'object') return;
     const k = String(key).trim();
     if (!k) return;
 
@@ -237,7 +251,9 @@
     const seq =
       Number(
         pickFirst(row, ['hakedis_no', 'payment_no', 'progress_no', 'sequence', 'order_no', 'no'])
-      ) || 0;
+      ) || fallbackSeq || 0;
+
+    if (!d && amt <= 0) return;
 
     const prev = map.get(k) || {
       latestDate: null,
@@ -266,129 +282,24 @@
     map.set(k, prev);
   }
 
-  function restoreModalPaymentCache() {
-    modalPaymentCache.clear();
-    try {
-      const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
-      Object.entries(raw).forEach(([key, val]) => {
-        if (!val || typeof val !== 'object') return;
-        const d = parseDate(val.latestDateYMD || val.latestDate);
-        modalPaymentCache.set(normText(key), {
-          latestDate: d,
-          latestAmountNum: val.latestAmountNum != null ? Number(val.latestAmountNum) : null,
-          latestSeq: Number(val.latestSeq) || 0,
-          totalAmountNum: Number(val.totalAmountNum) || 0,
-          count: Number(val.count) || 0
-        });
-      });
-    } catch (_) {}
-  }
-
-  function persistModalPaymentCache() {
-    try {
-      const serialized = Object.fromEntries(
-        [...modalPaymentCache.entries()].map(([k, v]) => [
-          k,
-          {
-            latestDateYMD: v.latestDate ? toYMDLocal(v.latestDate) : null,
-            latestAmountNum: v.latestAmountNum ?? null,
-            latestSeq: v.latestSeq || 0,
-            totalAmountNum: v.totalAmountNum || 0,
-            count: v.count || 0
-          }
-        ])
-      );
-      localStorage.setItem(MODAL_PAY_STORAGE_KEY, JSON.stringify(serialized));
-    } catch (_) {}
-  }
-
-  function collectApiPayments(map) {
-    const api = window.KKYContracts;
-    if (!api) return false;
-    const fns = [
-      api.getPayments,
-      api.getAllPayments,
-      api.getProgressPayments,
-      api.getHakedisList
-    ];
-    let added = false;
-    for (const fn of fns) {
-      if (typeof fn !== 'function') continue;
-      try {
-        const res = fn.call(api);
-        if (Array.isArray(res) && res.length) {
-          res.forEach((row) => {
-            const cid = pickFirst(row, CONTRACT_ID_KEYS);
-            const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
-            if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
-            if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
-            added = true;
-          });
-        }
-      } catch (_) {}
-    }
-    return added;
-  }
-
-  async function fetchPaymentsMap(force = false) {
-    if (!force && paymentsCache && Date.now() - paymentsFetchedAt < 15000) {
-      return paymentsCache;
-    }
-
+  function summarizePaymentsArray(rows) {
     const map = new Map();
-    collectApiPayments(map);
-
-    const client = window.supabaseClient || window.supabase;
-    if (client?.from) {
-      const orderedTables = preferredPayTable
-        ? [preferredPayTable, ...PAYMENT_TABLE_CANDIDATES.filter((t) => t !== preferredPayTable)]
-        : PAYMENT_TABLE_CANDIDATES;
-
-      for (const table of orderedTables) {
-        try {
-          const { data, error } = await client.from(table).select('*');
-          if (!error && Array.isArray(data) && data.length) {
-            if (!preferredPayTable) preferredPayTable = table;
-            data.forEach((row) => {
-              const cid = pickFirst(row, CONTRACT_ID_KEYS);
-              const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
-              if (cid) upsertPaymentSummary(map, `id:${cid}`, row);
-              if (cname) upsertPaymentSummary(map, `name:${normText(cname)}`, row);
-            });
-          }
-        } catch (_) {}
-      }
-    }
-
-    paymentsCache = map;
-    paymentsFetchedAt = Date.now();
-    return map;
-  }
-
-  function deepCollectPayments(obj, out = [], seen = new WeakSet()) {
-    if (!obj || typeof obj !== 'object') return out;
-    if (seen.has(obj)) return out;
-    seen.add(obj);
-
-    if (Array.isArray(obj)) {
-      obj.forEach((v) => deepCollectPayments(v, out, seen));
-      return out;
-    }
-
-    const hasDate = DATE_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
-    const hasAmt = AMOUNT_KEYS.some((k) => obj[k] != null && String(obj[k]).trim() !== '');
-    if (hasDate && (hasAmt || Object.keys(obj).some((k) => /hakedis|payment|progress|odeme|invoice/i.test(k)))) {
-      out.push(obj);
-    }
-
-    Object.values(obj).forEach((v) => {
-      if (v && typeof v === 'object') deepCollectPayments(v, out, seen);
-    });
-    return out;
+    rows.forEach((row, idx) => upsertPaymentSummary(map, 'item', row, idx + 1));
+    return map.get('item') || null;
   }
 
   function extractEmbeddedPaymentInfo(raw) {
-    if (!raw) return { latestDate: null, latestAmountNum: null, totalAmountNum: 0, count: 0 };
+    if (!raw) return null;
+
+    const arrays = [
+      parseJsonArray(raw.payments),
+      parseJsonArray(raw.progress_payments),
+      parseJsonArray(raw.hakedisler),
+      parseJsonArray(raw.hakedis_list),
+      parseJsonArray(raw.hakedis_kayitlari)
+    ];
+    const merged = arrays.flat();
+    const summary = merged.length ? summarizePaymentsArray(merged) : null;
 
     const directDate = parseDate(
       pickFirst(raw, [
@@ -409,22 +320,6 @@
       ])
     );
 
-    const tempMap = new Map();
-    const arrays = [
-      raw.payments,
-      raw.progress_payments,
-      raw.hakedisler,
-      raw.hakedis_list,
-      raw.hakedis_kayitlari
-    ];
-    let collected = [];
-    for (const arr of arrays) {
-      if (Array.isArray(arr)) collected = collected.concat(arr);
-    }
-    if (!collected.length) collected = deepCollectPayments(raw);
-    collected.forEach((p) => upsertPaymentSummary(tempMap, 'item', p));
-
-    const summary = tempMap.get('item');
     if (summary) {
       return {
         latestDate: summary.latestDate || directDate || null,
@@ -434,12 +329,121 @@
       };
     }
 
-    return {
-      latestDate: directDate || null,
-      latestAmountNum: directAmount > 0 ? directAmount : null,
-      totalAmountNum: 0,
-      count: 0
-    };
+    if (directDate || directAmount > 0) {
+      return {
+        latestDate: directDate || null,
+        latestAmountNum: directAmount > 0 ? directAmount : null,
+        totalAmountNum: directAmount > 0 ? directAmount : 0,
+        count: directDate || directAmount > 0 ? 1 : 0
+      };
+    }
+
+    return null;
+  }
+
+  function restoreModalFallbackCache() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
+      Object.entries(raw).forEach(([key, val]) => {
+        if (!val || typeof val !== 'object') return;
+        const d = parseDate(val.latestDateYMD || val.latestDate);
+        modalPaymentCache.set(normText(key), {
+          latestDate: d,
+          latestAmountNum: val.latestAmountNum != null ? Number(val.latestAmountNum) : null,
+          latestSeq: Number(val.latestSeq) || 0,
+          totalAmountNum: Number(val.totalAmountNum) || 0,
+          count: Number(val.count) || 0
+        });
+      });
+    } catch (_) {}
+  }
+
+  function persistModalFallbackCache() {
+    try {
+      const serialized = Object.fromEntries(
+        [...modalPaymentCache.entries()].map(([k, v]) => [
+          k,
+          {
+            latestDateYMD: v.latestDate ? toYMDLocal(v.latestDate) : null,
+            latestAmountNum: v.latestAmountNum ?? null,
+            latestSeq: v.latestSeq || 0,
+            totalAmountNum: v.totalAmountNum || 0,
+            count: v.count || 0
+          }
+        ])
+      );
+      localStorage.setItem(MODAL_PAY_STORAGE_KEY, JSON.stringify(serialized));
+    } catch (_) {}
+  }
+
+  async function fetchRemoteData(force = false) {
+    if (!force && remoteCache && Date.now() - remoteFetchedAt < 15000) {
+      return remoteCache;
+    }
+
+    const contractsById = new Map();
+    const contractsByName = new Map();
+    const paymentsMap = new Map();
+
+    // 1. KKYDb varsa doğrudan çek
+    if (typeof window.KKYDb?.getContracts === 'function') {
+      try {
+        const list = await window.KKYDb.getContracts();
+        if (Array.isArray(list)) {
+          list.forEach((row) => {
+            if (row?.id != null) contractsById.set(String(row.id), row);
+            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name']));
+            if (n) contractsByName.set(n, row);
+          });
+        }
+      } catch (_) {}
+    }
+
+    // 2. Supabase ana sözleşme + ayrı hakediş tablolarını çek
+    const client = window.supabaseClient || window.supabase;
+    if (client?.from) {
+      const contractTables = preferredContractTable
+        ? [preferredContractTable, ...CONTRACT_TABLE_CANDIDATES.filter((t) => t !== preferredContractTable)]
+        : CONTRACT_TABLE_CANDIDATES;
+
+      for (const table of contractTables) {
+        try {
+          const { data, error } = await client.from(table).select('*');
+          if (!error && Array.isArray(data) && data.length) {
+            preferredContractTable = table;
+            data.forEach((row) => {
+              if (row?.id != null) contractsById.set(String(row.id), row);
+              const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
+              if (n) contractsByName.set(n, row);
+            });
+            break;
+          }
+        } catch (_) {}
+      }
+
+      const payTables = preferredPayTable
+        ? [preferredPayTable, ...PAYMENT_TABLE_CANDIDATES.filter((t) => t !== preferredPayTable)]
+        : PAYMENT_TABLE_CANDIDATES;
+
+      for (const table of payTables) {
+        try {
+          const { data, error } = await client.from(table).select('*');
+          if (!error && Array.isArray(data) && data.length) {
+            preferredPayTable = table;
+            data.forEach((row, idx) => {
+              const cid = pickFirst(row, CONTRACT_ID_KEYS);
+              const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
+              if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
+              if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
+            });
+          }
+        } catch (_) {}
+      }
+    }
+
+    remoteCache = { contractsById, contractsByName, paymentsMap };
+    remoteFetchedAt = Date.now();
+    return remoteCache;
   }
 
   function findHeaderIndex(headers, patterns, fallbackIdx) {
@@ -447,7 +451,7 @@
     return idx >= 0 ? idx : fallbackIdx;
   }
 
-  function getContractsData() {
+  function getContractsData(remote) {
     const memList = getMemoryContracts();
     const byName = new Map();
     memList.forEach((item) => {
@@ -486,24 +490,31 @@
             tr.dataset?.id ||
             tr.dataset?.contractId ||
             tr.querySelector('[data-id],[data-contract-id]')?.getAttribute('data-id') ||
-            tr.querySelector('[data-contract-id]')?.getAttribute('data-contract-id') ||
             null;
 
-          const raw =
+          const memRaw =
             (rowId ? memList.find((m) => String(m.id) === String(rowId)) : null) ||
             byName.get(normName) ||
             memList[i] ||
             null;
 
+          const dbRaw =
+            (rowId ? remote?.contractsById?.get(String(rowId)) : null) ||
+            (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
+            remote?.contractsByName?.get(normName) ||
+            null;
+
+          const raw = dbRaw || memRaw || null;
+
           const startDate =
             parseDate(readCellValue(tds[idxStart])) ||
-            parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi', 'is_baslangic_tarihi'])) ||
+            parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi'])) ||
             parseDate(readCellValue(tds[idxContractDate])) ||
             parseDate(pickFirst(raw, ['contract_date', 'sozlesme_tarihi']));
 
           const endDate =
             parseDate(readCellValue(tds[idxEnd])) ||
-            parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi', 'contract_end_date']));
+            parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi']));
 
           const contractAmountStr =
             readCellValue(tds[idxAmount]) ||
@@ -535,26 +546,29 @@
             diffDays: endDate ? diffDaysFromToday(endDate) : null,
             contractAmountStr,
             contractAmountNum,
-            paidAmountStr: paidInfo.amountStr !== '₺0,00' ? paidInfo.amountStr : formatMoneyExact(paidAmountNum),
             paidAmountNum,
             paidCount: paidInfo.count,
             paidPct,
-            embeddedPay: extractEmbeddedPaymentInfo(raw)
+            embeddedPay:
+              extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw)
           };
         })
         .filter(Boolean);
     }
 
-    return memList.map((raw, i) => {
-      const name = pickFirst(raw, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']) || '-';
-      const startDate = parseDate(
-        pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi', 'contract_date', 'sozlesme_tarihi'])
-      );
-      const endDate = parseDate(
-        pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi', 'contract_end_date'])
-      );
-      const contractAmountNum = parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
-      const paidAmountNum = parseMoney(pickFirst(raw, ['paid_amount', 'total_paid', 'odenen_tutar']));
+    return memList.map((memRaw, i) => {
+      const name = pickFirst(memRaw, ['name', 'title', 'work_name', 'contract_name']) || '-';
+      const normName = normText(name);
+      const dbRaw =
+        (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
+        remote?.contractsByName?.get(normName) ||
+        null;
+      const raw = dbRaw || memRaw;
+
+      const startDate = parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'contract_date']));
+      const endDate = parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date']));
+      const contractAmountNum = parseMoney(pickFirst(raw, ['contract_amount', 'amount']));
+      const paidAmountNum = parseMoney(pickFirst(raw, ['paid_amount', 'total_paid']));
       const paidPct =
         contractAmountNum > 0
           ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
@@ -562,50 +576,53 @@
 
       return {
         id: raw?.id || null,
-        normName: normText(name),
+        normName,
         orderNo: i + 1,
         name,
-        contractor: pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) || '-',
-        duration: pickFirst(raw, ['duration', 'isin_suresi']) || '',
+        contractor: pickFirst(raw, ['contractor', 'vendor', 'company']) || '-',
+        duration: pickFirst(raw, ['duration']) || '',
         startDate,
         endDate,
         diffDays: endDate ? diffDaysFromToday(endDate) : null,
         contractAmountStr: formatMoneyCompact(contractAmountNum),
         contractAmountNum,
-        paidAmountStr: formatMoneyExact(paidAmountNum),
         paidAmountNum,
         paidCount: 0,
         paidPct,
-        embeddedPay: extractEmbeddedPaymentInfo(raw)
+        embeddedPay: extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw)
       };
     });
   }
 
-  function resolvePaymentForContract(contract, paymentsMap) {
-    const byId = contract.id ? paymentsMap.get(`id:${contract.id}`) : null;
-    const byName = contract.normName ? paymentsMap.get(`name:${contract.normName}`) : null;
-    const byModal = contract.normName ? modalPaymentCache.get(contract.normName) : null;
-    const dbPay = byId || byName || null;
+  function resolvePaymentForContract(contract, remote) {
+    const dbTablePay =
+      (contract.id ? remote?.paymentsMap?.get(`id:${contract.id}`) : null) ||
+      (contract.normName ? remote?.paymentsMap?.get(`name:${contract.normName}`) : null) ||
+      null;
 
+    const emb = contract.embeddedPay || null;
+    const modalFallback = contract.normName ? modalPaymentCache.get(contract.normName) : null;
+
+    // Canlı DB/bellek kaynağı önceliklidir; yoksa modal fallback kullanılır
     const latestDate =
-      byModal?.latestDate ||
-      dbPay?.latestDate ||
-      contract.embeddedPay?.latestDate ||
+      emb?.latestDate ||
+      dbTablePay?.latestDate ||
+      modalFallback?.latestDate ||
       null;
 
     const latestAmountNum =
-      byModal?.latestAmountNum ??
-      dbPay?.latestAmountNum ??
-      contract.embeddedPay?.latestAmountNum ??
+      emb?.latestAmountNum ??
+      dbTablePay?.latestAmountNum ??
+      modalFallback?.latestAmountNum ??
       null;
 
     const totalPaidAmountNum =
       contract.paidAmountNum > 0
         ? contract.paidAmountNum
-        : dbPay?.totalAmountNum || byModal?.totalAmountNum || contract.embeddedPay?.totalAmountNum || 0;
+        : emb?.totalAmountNum || dbTablePay?.totalAmountNum || modalFallback?.totalAmountNum || 0;
 
     const count =
-      byModal?.count || dbPay?.count || contract.embeddedPay?.count || contract.paidCount || 0;
+      emb?.count || dbTablePay?.count || contract.paidCount || modalFallback?.count || 0;
 
     return { latestDate, latestAmountNum, totalPaidAmountNum, count };
   }
@@ -688,16 +705,15 @@
     };
   }
 
-  async function render(forcePayRefresh = false) {
+  async function render(forceRefresh = false) {
     const section = document.getElementById('overviewContractsSummary');
     if (!section) return;
 
     const myToken = ++renderToken;
-    const rawItems = getContractsData();
-    const paymentsMap = await fetchPaymentsMap(forcePayRefresh);
+    const remote = await fetchRemoteData(forceRefresh);
     if (myToken !== renderToken) return;
 
-    const items = [...rawItems];
+    const items = [...getContractsData(remote)];
     if (sortMode === 'days') {
       items.sort((a, b) => {
         if (a.diffDays == null && b.diffDays == null) return a.orderNo - b.orderNo;
@@ -711,7 +727,7 @@
 
     const enriched = items.map((c) => ({
       contract: c,
-      pay: resolvePaymentForContract(c, paymentsMap)
+      pay: resolvePaymentForContract(c, remote)
     }));
 
     const totalCount = enriched.length;
@@ -865,71 +881,41 @@
     section.innerHTML = `${headerHtml}${kpiHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cardsHtml}</div>`;
   }
 
-  function scheduleRender(forcePayRefresh = false) {
+  function scheduleRender(forceRefresh = false) {
     clearTimeout(renderTimer);
-    renderTimer = setTimeout(() => render(forcePayRefresh), 60);
+    renderTimer = setTimeout(() => render(forceRefresh), 60);
   }
 
   function harvestModalPayments() {
-    const modalEl = document.getElementById('paymentsModal');
     const jobNameEl = document.getElementById('paymentsModalJobName');
     const listEl = document.getElementById('quickPaymentsList');
-
     const rawTitle = (jobNameEl?.textContent || '').trim();
     if (rawTitle) {
       activeModalContractName = normText(rawTitle.replace(/HAKEDİŞ LİSTESİ.*/i, '').trim());
     }
     if (!activeModalContractName || !listEl) return;
 
-    const gridRows = [...listEl.querySelectorAll('.grid')];
+    const rows = [...listEl.querySelectorAll('.grid')];
     const map = new Map();
-
-    const rowsToScan = gridRows.length ? gridRows : [listEl];
-    rowsToScan.forEach((r, idx) => {
+    (rows.length ? rows : [listEl]).forEach((r, idx) => {
       const dateInp = r.querySelector('input[type="date"]');
       const amtInp = r.querySelector('input[type="number"]');
       const d = dateInp ? parseDate(dateInp.value) : null;
       const amt = amtInp ? parseMoney(amtInp.value) : 0;
-      if (d || amt > 0) {
-        upsertPaymentSummary(map, 'm', {
-          payment_date: d,
-          amount: amt,
-          hakedis_no: idx + 1
-        });
-      }
+      if (d || amt > 0) upsertPaymentSummary(map, 'm', { date: d, amount: amt }, idx + 1);
     });
-
-    if (!map.has('m')) {
-      const dates = [...listEl.querySelectorAll('input[type="date"]')]
-        .map((i) => parseDate(i.value))
-        .filter(Boolean)
-        .sort((a, b) => b - a);
-      if (dates.length) {
-        upsertPaymentSummary(map, 'm', { payment_date: dates[0] });
-      }
-    }
 
     const summary = map.get('m');
     if (summary && (summary.latestDate || summary.totalAmountNum > 0)) {
-      const prev = modalPaymentCache.get(activeModalContractName);
-      modalPaymentCache.set(activeModalContractName, {
-        latestDate: summary.latestDate || prev?.latestDate || null,
-        latestAmountNum: summary.latestAmountNum ?? prev?.latestAmountNum ?? null,
-        latestSeq: summary.latestSeq || prev?.latestSeq || 0,
-        totalAmountNum: summary.totalAmountNum || prev?.totalAmountNum || 0,
-        count: summary.count || prev?.count || 0
-      });
-      persistModalPaymentCache();
+      modalPaymentCache.set(activeModalContractName, summary);
+      persistModalFallbackCache();
       render(false);
-    } else if (modalEl && !modalEl.classList.contains('hidden')) {
-      clearTimeout(harvestModalPayments._retry);
-      harvestModalPayments._retry = setTimeout(harvestModalPayments, 250);
     }
   }
 
   function scheduleHarvestModal() {
     clearTimeout(harvestTimer);
-    harvestTimer = setTimeout(harvestModalPayments, 100);
+    harvestTimer = setTimeout(harvestModalPayments, 120);
   }
 
   function hookPaymentsModal() {
@@ -937,7 +923,7 @@
       const origOpen = window.openPaymentsModal;
       const hooked = (...args) => {
         const out = origOpen.apply(window, args);
-        [80, 250, 600, 1200].forEach((ms) => setTimeout(harvestModalPayments, ms));
+        [100, 350, 850].forEach((ms) => setTimeout(harvestModalPayments, ms));
         return out;
       };
       hooked.__ovHooked = true;
@@ -954,17 +940,6 @@
       hookedUpdate.__ovHooked = true;
       window.updatePaymentField = hookedUpdate;
     }
-
-    const listEl = document.getElementById('quickPaymentsList');
-    if (listEl && listEl.dataset.ovObserved !== '1') {
-      listEl.dataset.ovObserved = '1';
-      new MutationObserver(() => scheduleHarvestModal()).observe(listEl, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['value']
-      });
-    }
   }
 
   function observeContractsTable() {
@@ -973,11 +948,8 @@
     target.dataset.ovObserved = '1';
     new MutationObserver(() => scheduleRender(false)).observe(target, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['value', 'data-date', 'data-value']
+      subtree: true
     });
-    target.addEventListener('change', () => scheduleRender(false));
   }
 
   document.addEventListener('click', (e) => {
@@ -988,11 +960,11 @@
       return;
     }
 
-    if (e.target.closest('#paymentsModal button, [data-save-payments], [onclick*="save"]')) {
-      [100, 350, 800].forEach((ms) =>
+    if (e.target.closest('#paymentsModal button')) {
+      [150, 500, 1100].forEach((ms) =>
         setTimeout(() => {
           harvestModalPayments();
-          paymentsCache = null;
+          remoteCache = null;
           render(true);
         }, ms)
       );
@@ -1005,53 +977,33 @@
     }
   });
 
-  document.addEventListener('input', (e) => {
-    if (e.target?.closest?.('#paymentsModal, #quickPaymentsList, [id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
-      scheduleHarvestModal();
-    }
-  });
-
-  document.addEventListener('change', (e) => {
-    if (e.target?.closest?.('#paymentsModal, #quickPaymentsList, [id*="payment" i], [id*="hakedis" i], .modal, .fixed.inset-0')) {
-      scheduleHarvestModal();
-    }
-  });
-
-  if (window.KKYDashboard?.refresh && !window.KKYDashboard.refresh.__ovWrapped) {
-    const origRefresh = window.KKYDashboard.refresh.bind(window.KKYDashboard);
-    const wrapped = (...args) => {
-      const out = origRefresh(...args);
-      scheduleRender(true);
-      return out;
-    };
-    wrapped.__ovWrapped = true;
-    window.KKYDashboard.refresh = wrapped;
-  }
-
   ['data:loaded', 'data:changed', 'payments:loaded', 'payments:changed', 'hakedis:changed'].forEach((ev) => {
     window.KKYBus?.on?.(ev, (p) => {
       if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
+        remoteCache = null;
         scheduleRender(true);
       }
     });
   });
 
   window.KKYOverviewContracts = Object.freeze({
-    refresh: () => scheduleRender(true),
-    harvestModal: () => harvestModalPayments(),
-    clearCache: () => {
-      modalPaymentCache.clear();
-      localStorage.removeItem(MODAL_PAY_STORAGE_KEY);
+    refresh: () => {
+      remoteCache = null;
+      scheduleRender(true);
+    },
+    setContractTable: (tableName) => {
+      preferredContractTable = tableName || null;
+      remoteCache = null;
       scheduleRender(true);
     },
     setPaymentsTable: (tableName) => {
       preferredPayTable = tableName || null;
-      paymentsCache = null;
+      remoteCache = null;
       scheduleRender(true);
     }
   });
 
-  restoreModalPaymentCache();
+  restoreModalFallbackCache();
 
   document.addEventListener('DOMContentLoaded', () => {
     hookPaymentsModal();
@@ -1059,12 +1011,11 @@
     scheduleRender(true);
   });
 
-  [300, 1000, 2200].forEach((ms) =>
+  [400, 1400].forEach((ms) =>
     setTimeout(() => {
       hookPaymentsModal();
       observeContractsTable();
-      harvestModalPayments();
-      render(false);
+      render(true);
     }, ms)
   );
 })();
