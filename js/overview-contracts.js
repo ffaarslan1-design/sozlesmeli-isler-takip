@@ -83,22 +83,27 @@
 
   function parseDate(val) {
     if (!val) return null;
-    if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+    if (val instanceof Date) {
+      return isNaN(val.getTime())
+        ? null
+        : new Date(val.getFullYear(), val.getMonth(), val.getDate());
+    }
     const s = String(val).trim();
     if (!s || s === '-') return null;
 
-    // YYYY-MM-DD (UTC kayması olmadan yerel tarih)
     const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (ymd) {
       const d = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
       return isNaN(d.getTime()) ? null : d;
     }
 
-    // ISO timestamp -> yerel takvim gününe çevir (TR/UTC kaymasını önler)
     if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const rawD = new Date(s);
-      if (!isNaN(rawD.getTime())) {
-        return new Date(rawD.getFullYear(), rawD.getMonth(), rawD.getDate());
+      const tmp = new Date(s);
+      if (!isNaN(tmp.getTime())) {
+        const localYmd = tmp.toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+        const m = localYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        return new Date(tmp.getFullYear(), tmp.getMonth(), tmp.getDate());
       }
     }
 
@@ -219,8 +224,7 @@
       api?.contracts,
       api?.state?.contracts
     ];
-    const found = candidates.find((v) => Array.isArray(v) && v.length > 0);
-    return found || [];
+    return candidates.find((v) => Array.isArray(v) && v.length > 0) || [];
   }
 
   function upsertPaymentSummary(map, key, row) {
@@ -263,6 +267,7 @@
   }
 
   function restoreModalPaymentCache() {
+    modalPaymentCache.clear();
     try {
       const raw = JSON.parse(localStorage.getItem(MODAL_PAY_STORAGE_KEY) || '{}');
       Object.entries(raw).forEach(([key, val]) => {
@@ -416,9 +421,7 @@
     for (const arr of arrays) {
       if (Array.isArray(arr)) collected = collected.concat(arr);
     }
-    if (!collected.length) {
-      collected = deepCollectPayments(raw);
-    }
+    if (!collected.length) collected = deepCollectPayments(raw);
     collected.forEach((p) => upsertPaymentSummary(tempMap, 'item', p));
 
     const summary = tempMap.get('item');
@@ -1036,6 +1039,11 @@
   window.KKYOverviewContracts = Object.freeze({
     refresh: () => scheduleRender(true),
     harvestModal: () => harvestModalPayments(),
+    clearCache: () => {
+      modalPaymentCache.clear();
+      localStorage.removeItem(MODAL_PAY_STORAGE_KEY);
+      scheduleRender(true);
+    },
     setPaymentsTable: (tableName) => {
       preferredPayTable = tableName || null;
       paymentsCache = null;
