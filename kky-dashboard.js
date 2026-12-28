@@ -100,6 +100,7 @@
 
     setText('dashContractsCount', contracts.total);
     setText('dashActiveContractsCount', contracts.active);
+    setText('dashCompletedContractsCount', contracts.completed);
     setText('dashPersonnelCount', personnelCount);
     setText('dashApplicationsCount', counts.applications ?? 0);
     setText('dashProjectsCount', counts.projects ?? 0);
@@ -117,6 +118,10 @@
         const targetView = el.dataset.dashboardNav;
         if (!targetView) return;
 
+        if (targetView === 'overview' && window.KKYModulesUI?.showOverview) {
+          window.KKYModulesUI.showOverview();
+          return;
+        }
         if (window.KKYRouter?.navigate) {
           window.KKYRouter.navigate(targetView);
         } else {
