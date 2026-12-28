@@ -135,8 +135,8 @@
     return found || [];
   }
 
-  function extractEmbeddedLatestPayment(raw) {
-    if (!raw) return { date: null, amountNum: null };
+  function extractEmbeddedPaymentInfo(raw) {
+    if (!raw) return { date: null, amountNum: null, count: 0 };
 
     const directDate = parseDate(
       pickFirst(raw, [
@@ -159,35 +159,55 @@
 
     const arrays = [raw.payments, raw.progress_payments, raw.hakedisler, raw.hakedis_list];
     let latestRecord = null;
+    let totalCount = 0;
+
     for (const arr of arrays) {
       if (!Array.isArray(arr)) continue;
+      totalCount += arr.length;
       for (const p of arr) {
         const d = parseDate(
-          pickFirst(p, ['payment_date', 'paid_at', 'hakedis_tarihi', 'odeme_tarihi', 'date', 'approval_date'])
+          pickFirst(p, [
+            'payment_date',
+            'paid_at',
+            'hakedis_tarihi',
+            'odeme_tarihi',
+            'approval_date',
+            'date',
+            'created_at'
+          ])
         );
-        if (d && (!latestRecord || d > latestRecord.date)) {
-          const amt = parseMoney(
-            pickFirst(p, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
-          );
-          latestRecord = { date: d, amountNum: amt > 0 ? amt : null };
+        const amt = parseMoney(
+          pickFirst(p, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
+        );
+        if (!latestRecord) {
+          latestRecord = { date: d || null, amountNum: amt > 0 ? amt : null };
+        } else if (d && (!latestRecord.date || d >= latestRecord.date)) {
+          latestRecord = {
+            date: d,
+            amountNum: amt > 0 ? amt : latestRecord.amountNum
+          };
+        } else if (!latestRecord.amountNum && amt > 0) {
+          latestRecord.amountNum = amt;
         }
       }
     }
 
     if (latestRecord) {
       return {
-        date: latestRecord.date,
-        amountNum: latestRecord.amountNum ?? (directAmount > 0 ? directAmount : null)
+        date: latestRecord.date || directDate || null,
+        amountNum: latestRecord.amountNum ?? (directAmount > 0 ? directAmount : null),
+        count: totalCount
       };
     }
 
     return {
-      date: directDate,
-      amountNum: directAmount > 0 ? directAmount : null
+      date: directDate || null,
+      amountNum: directAmount > 0 ? directAmount : null,
+      count: 0
     };
   }
 
-  async function fetchLatestPaymentsMap(force = false) {
+  async function fetchPaymentsMap(force = false) {
     if (!force && paymentsCache && Date.now() - paymentsFetchedAt < 30000) {
       return paymentsCache;
     }
@@ -210,6 +230,7 @@
           data.forEach((row) => {
             const cid = row.contract_id || row.sozlesme_id || row.work_id;
             if (!cid) return;
+            const key = String(cid);
             const d = parseDate(
               pickFirst(row, [
                 'payment_date',
@@ -224,16 +245,33 @@
             const amt = parseMoney(
               pickFirst(row, ['amount', 'net_amount', 'payment_amount', 'tutar', 'odenen_tutar', 'hakedis_tutari'])
             );
-            const key = String(cid);
-            const prev = map.get(key);
-            if (!prev) {
-              map.set(key, { date: d || null, amountNum: amt > 0 ? amt : null });
-            } else if (d && (!prev.date || d >= prev.date)) {
-              map.set(key, {
-                date: d,
-                amountNum: amt > 0 ? amt : prev.amountNum
-              });
+            const seq = Number(row.hakedis_no || row.payment_no || row.sequence || 0) || 0;
+
+            const prev = map.get(key) || {
+              latestDate: null,
+              latestAmountNum: null,
+              latestSeq: 0,
+              totalAmountNum: 0,
+              count: 0
+            };
+
+            prev.count += 1;
+            if (amt > 0) prev.totalAmountNum += amt;
+
+            const isNewer =
+              (d && (!prev.latestDate || d > prev.latestDate)) ||
+              (d && prev.latestDate && d.getTime() === prev.latestDate.getTime() && seq >= prev.latestSeq) ||
+              (!d && !prev.latestDate && seq >= prev.latestSeq);
+
+            if (isNewer) {
+              if (d) prev.latestDate = d;
+              if (seq > 0) prev.latestSeq = seq;
+              if (amt > 0) prev.latestAmountNum = amt;
+            } else if (prev.latestAmountNum == null && amt > 0) {
+              prev.latestAmountNum = amt;
             }
+
+            map.set(key, prev);
           });
           break;
         }
@@ -332,7 +370,7 @@
             paidAmountNum,
             paidCount: paidInfo.count,
             paidPct,
-            embeddedPay: extractEmbeddedLatestPayment(raw)
+            embeddedPay: extractEmbeddedPaymentInfo(raw)
           };
         })
         .filter(Boolean);
@@ -367,7 +405,7 @@
         paidAmountNum,
         paidCount: 0,
         paidPct,
-        embeddedPay: extractEmbeddedLatestPayment(raw)
+        embeddedPay: extractEmbeddedPaymentInfo(raw)
       };
     });
   }
@@ -456,7 +494,7 @@
 
     const myToken = ++renderToken;
     const rawItems = getContractsData();
-    const paymentsMap = await fetchLatestPaymentsMap(forcePayRefresh);
+    const paymentsMap = await fetchPaymentsMap(forcePayRefresh);
     if (myToken !== renderToken) return;
 
     const items = [...rawItems];
@@ -474,7 +512,11 @@
     const totalCount = items.length;
     const criticalCount = items.filter((x) => x.diffDays != null && x.diffDays >= 0 && x.diffDays <= 30).length;
     const overdueCount = items.filter((x) => x.diffDays != null && x.diffDays < 0).length;
-    const totalPaid = items.reduce((sum, x) => sum + (x.paidAmountNum || 0), 0);
+    const totalPaid = items.reduce((sum, x) => {
+      const dbPay = x.id ? paymentsMap.get(String(x.id)) : null;
+      const amt = x.paidAmountNum > 0 ? x.paidAmountNum : dbPay?.totalAmountNum || 0;
+      return sum + amt;
+    }, 0);
     const totalContract = items.reduce((sum, x) => sum + (x.contractAmountNum || 0), 0);
     const overallPct = totalContract > 0 ? Math.min(100, Math.round((totalPaid / totalContract) * 100)) : 0;
 
@@ -488,7 +530,7 @@
           </div>
           <div>
             <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
-            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve son hakediş ödeme tutarı</p>
+            <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen hakediş tutarı</p>
           </div>
         </div>
 
@@ -545,14 +587,22 @@
       .map((c) => {
         const theme = getUrgencyTheme(c);
         const dbPay = c.id ? paymentsMap.get(String(c.id)) : null;
-        const latestPayDate = dbPay?.date || c.embeddedPay?.date || null;
-        const lastPayAmount =
-          dbPay?.amountNum ?? c.embeddedPay?.amountNum ?? (c.paidAmountNum > 0 ? c.paidAmountNum : null);
 
-        const payDateText = latestPayDate ? formatDateTR(latestPayDate) : 'Tarih yok';
-        const payAmountText = lastPayAmount != null ? formatMoneyExact(lastPayAmount) : c.paidAmountStr;
-        const payDateSub = c.paidCount > 0 ? `${c.paidCount} hakediş kaydı` : 'Son onay/ödeme';
-        const payAmountSub = `Toplamın %${c.paidPct}'i`;
+        const latestPayDate = dbPay?.latestDate || c.embeddedPay?.date || null;
+        const latestPayAmount = dbPay?.latestAmountNum ?? c.embeddedPay?.amountNum ?? null;
+        const totalPaidAmountNum = c.paidAmountNum > 0 ? c.paidAmountNum : dbPay?.totalAmountNum || 0;
+        const hakedisCount = dbPay?.count || c.embeddedPay?.count || c.paidCount || 0;
+
+        const payDateText = latestPayDate ? formatDateTR(latestPayDate) : 'Tarih girilmemiş';
+        const payDateSub =
+          latestPayAmount != null
+            ? `Son hakediş: ${formatMoneyCompact(latestPayAmount)}`
+            : hakedisCount > 0
+              ? `${hakedisCount} hakediş kaydı`
+              : 'Hakediş kaydı yok';
+
+        const totalPaidText = formatMoneyExact(totalPaidAmountNum);
+        const totalPaidSub = `Toplamın %${c.paidPct}'i`;
 
         const endLabel = c.endDate
           ? `Bitiş: ${formatDateTR(c.endDate)}`
@@ -601,11 +651,11 @@
               </div>
 
               <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
-                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Ödeme Tutarı</div>
-                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate" title="${esc(payAmountText)}">
-                  ${esc(payAmountText)}
+                <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Toplam Ödenen Hakediş Tutarı</div>
+                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate" title="${esc(totalPaidText)}">
+                  ${esc(totalPaidText)}
                 </div>
-                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(payAmountSub)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(totalPaidSub)}</div>
               </div>
             </div>
           </div>
