@@ -4,82 +4,12 @@
   const CONTRACTS_STORAGE_KEY = 'sozlesmeli_isler_data_v2';
   const MODAL_PAY_STORAGE_KEY = 'kky_ov_modal_payments_v1';
 
-  // Gerçek tablo adını bilmiyorsan 404 üretmemek için kapalı tutuyoruz.
-  // İstersen KKYOverviewContracts.setPaymentsTable('tablo_adi') ile açabilirsin.
-  const ENABLE_REMOTE_TABLE_PROBE = false;
-
   let sortMode = 'order';
-  let preferredPayTable = null;
-  let preferredContractTable = null;
-  let remoteCache = null;
-  let remoteFetchedAt = 0;
   let renderTimer = null;
   let harvestTimer = null;
   let renderToken = 0;
   let activeModalContractName = '';
-
-  const failedTables = new Set();
   const modalPaymentCache = new Map();
-
-  const CONTRACT_TABLE_CANDIDATES = [
-    'contracts',
-    'kky_contracts',
-    'sozlesmeler',
-    'contract_works'
-  ];
-
-  const PAYMENT_TABLE_CANDIDATES = [
-    'contract_payments',
-    'progress_payments',
-    'contract_progress_payments',
-    'contract_progress',
-    'hakedis',
-    'hakedisler',
-    'hakedis_kayitlari',
-    'contract_hakedis',
-    'payments',
-    'contract_invoices'
-  ];
-
-  const DATE_KEYS = [
-    'date',
-    'payment_date',
-    'paid_at',
-    'paid_date',
-    'hakedis_tarihi',
-    'odeme_tarihi',
-    'onay_tarihi',
-    'kayit_tarihi',
-    'islem_tarihi',
-    'approval_date',
-    'approved_at',
-    'invoice_date',
-    'issue_date',
-    'transaction_date',
-    'period_date',
-    'donem_tarihi',
-    'tarih'
-  ];
-
-  const AMOUNT_KEYS = [
-    'amount',
-    'net_amount',
-    'payment_amount',
-    'hakedis_tutari',
-    'odenen_tutar',
-    'net_tutar',
-    'tutar',
-    'gross_amount',
-    'total'
-  ];
-
-  const CONTRACT_ID_KEYS = [
-    'contract_id',
-    'sozlesme_id',
-    'work_id',
-    'contract_uuid',
-    'agreement_id'
-  ];
 
   function esc(v) {
     const d = document.createElement('div');
@@ -180,75 +110,47 @@
     });
   }
 
-  function pickFirst(obj, keys) {
-    if (!obj || typeof obj !== 'object') return null;
-    for (const k of keys) {
-      if (obj[k] != null && String(obj[k]).trim() !== '') return obj[k];
-    }
-    return null;
+  function summarizeHakedisler(arr) {
+    if (!Array.isArray(arr) || !arr.length) return null;
+
+    let latestDate = null;
+    let latestAmountNum = null;
+    let latestSeq = -1;
+    let totalAmountNum = 0;
+    let count = 0;
+
+    arr.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const d = parseDate(item.date || item.hakedis_tarihi || item.tarih);
+      const amt = parseMoney(item.amount ?? item.tutar);
+      const labelNum = parseInt(String(item.label || '').replace(/\D+/g, ''), 10);
+      const seq = Number.isFinite(labelNum) && labelNum > 0 ? labelNum : idx + 1;
+
+      if (!d && amt <= 0) return;
+      count += 1;
+      if (amt > 0) totalAmountNum += amt;
+
+      const isNewer =
+        (d && (!latestDate || d > latestDate)) ||
+        (d && latestDate && d.getTime() === latestDate.getTime() && seq >= latestSeq) ||
+        (!d && !latestDate && seq >= latestSeq);
+
+      if (isNewer) {
+        if (d) latestDate = d;
+        if (amt > 0) latestAmountNum = amt;
+        latestSeq = seq;
+      } else if (latestAmountNum == null && amt > 0) {
+        latestAmountNum = amt;
+      }
+    });
+
+    if (!latestDate && totalAmountNum <= 0) return null;
+    return { latestDate, latestAmountNum, latestSeq, totalAmountNum, count };
   }
 
-  function parseJsonArray(val) {
-    if (Array.isArray(val)) return val;
-    if (typeof val === 'string' && val.trim().startsWith('[')) {
-      try {
-        const parsed = JSON.parse(val);
-        return Array.isArray(parsed) ? parsed : [];
-      } catch (_) {}
-    }
-    return [];
-  }
-
-  function readCellValue(td) {
-    if (!td) return '';
-    const input = td.querySelector('input, select, textarea');
-    if (input && input.value != null && String(input.value).trim() !== '') {
-      return String(input.value).trim();
-    }
-    const datedEl = td.querySelector('[data-date], [data-value]');
-    if (datedEl) {
-      const v = datedEl.getAttribute('data-date') || datedEl.getAttribute('data-value') || '';
-      if (v.trim()) return v.trim();
-    }
-    const attrVal =
-      td.getAttribute('data-date') ||
-      td.getAttribute('data-value') ||
-      td.dataset?.date ||
-      td.dataset?.value ||
-      '';
-    if (attrVal.trim()) return attrVal.trim();
-    return (td.textContent || '').replace(/\s+/g, ' ').trim();
-  }
-
-  function cleanPaymentCell(td) {
-    const raw = (td?.textContent || '').replace(/\s+/g, ' ').trim();
-    const amountMatch = raw.match(/₺\s*[\d.,]+/);
-    const countMatch = raw.match(/(\d+)\s*Hakediş/i);
-    const amountStr = amountMatch ? amountMatch[0].replace(/\s+/g, '') : '₺0,00';
-    return {
-      amountStr,
-      amountNum: parseMoney(amountStr),
-      count: countMatch ? parseInt(countMatch[1], 10) : 0
-    };
-  }
-
-  function getStorageContracts() {
-    for (const storage of [window.localStorage, window.sessionStorage]) {
-      if (!storage) continue;
-      try {
-        const raw = storage.getItem(CONTRACTS_STORAGE_KEY);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        if (Array.isArray(parsed?.contracts) && parsed.contracts.length > 0) return parsed.contracts;
-      } catch (_) {}
-    }
-    return [];
-  }
-
-  function getMemoryContracts() {
+  function getRawContracts() {
     const api = window.KKYContracts;
-    const candidates = [
+    const mem = [
       api?.getAll?.(),
       api?.getItems?.(),
       api?.getList?.(),
@@ -258,109 +160,20 @@
       api?.data,
       api?.contracts,
       api?.state?.contracts
-    ];
-    const mem = candidates.find((v) => Array.isArray(v) && v.length > 0);
-    return mem || getStorageContracts();
-  }
+    ].find((v) => Array.isArray(v) && v.length > 0);
+    if (mem) return mem;
 
-  function upsertPaymentSummary(map, key, row, fallbackSeq = 0) {
-    if (!key || !row || typeof row !== 'object') return;
-    const k = String(key).trim();
-    if (!k) return;
-
-    const d = parseDate(pickFirst(row, DATE_KEYS));
-    const amt = parseMoney(pickFirst(row, AMOUNT_KEYS));
-    const seq =
-      Number(
-        pickFirst(row, ['hakedis_no', 'payment_no', 'progress_no', 'sequence', 'order_no', 'no'])
-      ) || fallbackSeq || 0;
-
-    if (!d && amt <= 0) return;
-
-    const prev = map.get(k) || {
-      latestDate: null,
-      latestAmountNum: null,
-      latestSeq: 0,
-      totalAmountNum: 0,
-      count: 0
-    };
-
-    prev.count += 1;
-    if (amt > 0) prev.totalAmountNum += amt;
-
-    const isNewer =
-      (d && (!prev.latestDate || d > prev.latestDate)) ||
-      (d && prev.latestDate && d.getTime() === prev.latestDate.getTime() && seq >= prev.latestSeq) ||
-      (!d && !prev.latestDate && seq >= prev.latestSeq);
-
-    if (isNewer) {
-      if (d) prev.latestDate = d;
-      if (seq > 0) prev.latestSeq = seq;
-      if (amt > 0) prev.latestAmountNum = amt;
-    } else if (prev.latestAmountNum == null && amt > 0) {
-      prev.latestAmountNum = amt;
+    for (const st of [window.localStorage, window.sessionStorage]) {
+      if (!st) continue;
+      try {
+        const raw = st.getItem(CONTRACTS_STORAGE_KEY);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+        if (Array.isArray(parsed?.contracts) && parsed.contracts.length) return parsed.contracts;
+      } catch (_) {}
     }
-
-    map.set(k, prev);
-  }
-
-  function summarizePaymentsArray(rows) {
-    const map = new Map();
-    rows.forEach((row, idx) => upsertPaymentSummary(map, 'item', row, idx + 1));
-    return map.get('item') || null;
-  }
-
-  function extractEmbeddedPaymentInfo(raw) {
-    if (!raw) return null;
-
-    const arrays = [
-      parseJsonArray(raw.payments),
-      parseJsonArray(raw.progress_payments),
-      parseJsonArray(raw.hakedisler),
-      parseJsonArray(raw.hakedis_list),
-      parseJsonArray(raw.hakedis_kayitlari)
-    ];
-    const merged = arrays.flat();
-    const summary = merged.length ? summarizePaymentsArray(merged) : null;
-
-    const directDate = parseDate(
-      pickFirst(raw, [
-        'last_payment_date',
-        'last_progress_date',
-        'last_hakedis_date',
-        'son_hakedis_tarihi',
-        'son_odeme_tarihi'
-      ])
-    );
-    const directAmount = parseMoney(
-      pickFirst(raw, [
-        'last_payment_amount',
-        'last_progress_amount',
-        'last_hakedis_amount',
-        'son_hakedis_tutari',
-        'son_odeme_tutari'
-      ])
-    );
-
-    if (summary) {
-      return {
-        latestDate: summary.latestDate || directDate || null,
-        latestAmountNum: summary.latestAmountNum ?? (directAmount > 0 ? directAmount : null),
-        totalAmountNum: summary.totalAmountNum || 0,
-        count: summary.count || 0
-      };
-    }
-
-    if (directDate || directAmount > 0) {
-      return {
-        latestDate: directDate || null,
-        latestAmountNum: directAmount > 0 ? directAmount : null,
-        totalAmountNum: directAmount > 0 ? directAmount : 0,
-        count: directDate || directAmount > 0 ? 1 : 0
-      };
-    }
-
-    return null;
+    return [];
   }
 
   function restoreModalFallbackCache() {
@@ -399,129 +212,20 @@
     } catch (_) {}
   }
 
-  async function safeSelectAll(client, table) {
-    if (!table || failedTables.has(table)) return null;
-    try {
-      const { data, error, status } = await client.from(table).select('*');
-      if (error || (status && status >= 400)) {
-        failedTables.add(table);
-        return null;
-      }
-      return Array.isArray(data) ? data : null;
-    } catch (_) {
-      failedTables.add(table);
-      return null;
-    }
-  }
-
-  async function fetchRemoteData(force = false) {
-    if (!force && remoteCache && Date.now() - remoteFetchedAt < 30000) {
-      return remoteCache;
-    }
-
-    const contractsById = new Map();
-    const contractsByName = new Map();
-    const paymentsMap = new Map();
-
-    const storageList = getStorageContracts();
-    storageList.forEach((row, idx) => {
-      if (!row || typeof row !== 'object') return;
-      if (row.id != null) contractsById.set(String(row.id), row);
-      const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
-      if (n) contractsByName.set(n, row);
-      const emb = extractEmbeddedPaymentInfo(row);
-      if (emb) {
-        if (row.id != null) paymentsMap.set(`id:${row.id}`, emb);
-        if (n) paymentsMap.set(`name:${n}`, emb);
-      }
-      const cid = pickFirst(row, CONTRACT_ID_KEYS);
-      if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
-    });
-
-    if (typeof window.KKYDb?.getContracts === 'function') {
-      try {
-        const list = await window.KKYDb.getContracts();
-        if (Array.isArray(list)) {
-          list.forEach((row) => {
-            if (row?.id != null) contractsById.set(String(row.id), row);
-            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name']));
-            if (n) contractsByName.set(n, row);
-          });
-        }
-      } catch (_) {}
-    }
-
-    const client = window.supabaseClient || window.supabase;
-    if (client?.from && (ENABLE_REMOTE_TABLE_PROBE || preferredContractTable || preferredPayTable)) {
-      const contractTables = preferredContractTable
-        ? [preferredContractTable]
-        : CONTRACT_TABLE_CANDIDATES;
-
-      for (const table of contractTables) {
-        const data = await safeSelectAll(client, table);
-        if (data && data.length) {
-          preferredContractTable = table;
-          data.forEach((row) => {
-            if (row?.id != null) contractsById.set(String(row.id), row);
-            const n = normText(pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
-            if (n) contractsByName.set(n, row);
-          });
-          break;
-        }
-      }
-
-      const payTables = preferredPayTable
-        ? [preferredPayTable]
-        : PAYMENT_TABLE_CANDIDATES;
-
-      for (const table of payTables) {
-        const data = await safeSelectAll(client, table);
-        if (data && data.length) {
-          preferredPayTable = table;
-          data.forEach((row, idx) => {
-            const cid = pickFirst(row, CONTRACT_ID_KEYS);
-            const cname = pickFirst(row, ['contract_name', 'work_name', 'name', 'isin_adi']);
-            if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
-            if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
-          });
-          break;
-        }
-      }
-    }
-
-    remoteCache = { contractsById, contractsByName, paymentsMap };
-    remoteFetchedAt = Date.now();
-    return remoteCache;
-  }
-
-  function findHeaderIndex(headers, patterns, fallbackIdx) {
-    const idx = headers.findIndex((h) => patterns.some((p) => h.includes(p)));
-    return idx >= 0 ? idx : fallbackIdx;
-  }
-
-  function getContractsData(remote) {
-    const memList = getMemoryContracts();
+  function buildContractsList() {
+    const rawList = getRawContracts();
+    const byId = new Map();
     const byName = new Map();
-    memList.forEach((item) => {
-      const name = normText(pickFirst(item, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']));
-      if (name) byName.set(name, item);
+
+    rawList.forEach((row) => {
+      if (!row || typeof row !== 'object') return;
+      if (row.id != null) byId.set(String(row.id), row);
+      const name = row.is_adi || row.name || row.title || row.work_name || '';
+      if (name) byName.set(normText(name), row);
     });
 
     const section = document.getElementById('contractsTableSection');
     const domRows = section ? [...section.querySelectorAll('tbody tr')] : [];
-    const headers = section
-      ? [...section.querySelectorAll('thead th')].map((th) => normText(th.textContent))
-      : [];
-
-    const idxOrder = findHeaderIndex(headers, ['sıra', 'no'], 0);
-    const idxName = findHeaderIndex(headers, ['işin adı', 'sözleşme adı', 'ad'], 1);
-    const idxContractor = findHeaderIndex(headers, ['yüklenici', 'firma'], 2);
-    const idxAmount = findHeaderIndex(headers, ['sözleşme tutarı', 'tutar'], 3);
-    const idxDuration = findHeaderIndex(headers, ['süresi', 'süre'], 4);
-    const idxContractDate = findHeaderIndex(headers, ['sözleşme tarihi'], 5);
-    const idxStart = findHeaderIndex(headers, ['başlangıç'], 6);
-    const idxEnd = findHeaderIndex(headers, ['bitiş'], 7);
-    const idxPaid = findHeaderIndex(headers, ['ödenen', 'hakediş'], 8);
 
     if (domRows.length > 0) {
       return domRows
@@ -529,149 +233,106 @@
           const tds = [...tr.querySelectorAll('td')];
           if (tds.length < 4) return null;
 
-          const orderRaw = readCellValue(tds[idxOrder]);
-          const orderNo = /^\d+$/.test(orderRaw) ? parseInt(orderRaw, 10) : i + 1;
-          const name = readCellValue(tds[idxName]) || '-';
-          const normName = normText(name);
-
           const rowId =
             tr.dataset?.id ||
             tr.dataset?.contractId ||
             tr.querySelector('[data-id],[data-contract-id]')?.getAttribute('data-id') ||
             null;
 
-          const memRaw =
-            (rowId ? memList.find((m) => String(m.id) === String(rowId)) : null) ||
+          const name = (tds[1]?.textContent || '').replace(/\s+/g, ' ').trim() || '-';
+          const normName = normText(name);
+          const raw =
+            (rowId ? byId.get(String(rowId)) : null) ||
             byName.get(normName) ||
-            memList[i] ||
+            rawList[i] ||
             null;
 
-          const dbRaw =
-            (rowId ? remote?.contractsById?.get(String(rowId)) : null) ||
-            (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
-            remote?.contractsByName?.get(normName) ||
-            null;
-
-          const raw = dbRaw || memRaw || null;
+          const siraRaw = (tds[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+          const orderNo = /^\d+$/.test(siraRaw)
+            ? parseInt(siraRaw, 10)
+            : /^\d+$/.test(String(raw?.sira_no || ''))
+              ? parseInt(raw.sira_no, 10)
+              : i + 1;
 
           const startDate =
-            parseDate(readCellValue(tds[idxStart])) ||
-            parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'baslangic_tarihi'])) ||
-            parseDate(readCellValue(tds[idxContractDate])) ||
-            parseDate(pickFirst(raw, ['contract_date', 'sozlesme_tarihi']));
-
+            parseDate(raw?.baslangic_tarihi || raw?.sozlesme_tarihi) ||
+            parseDate(tds[6]?.textContent);
           const endDate =
-            parseDate(readCellValue(tds[idxEnd])) ||
-            parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date', 'bitis_tarihi']));
+            parseDate(raw?.bitis_tarihi) ||
+            parseDate(tds[7]?.textContent);
 
-          const contractAmountStr =
-            readCellValue(tds[idxAmount]) ||
-            (raw?.contract_amount != null ? formatMoneyCompact(Number(raw.contract_amount)) : '-');
           const contractAmountNum =
-            parseMoney(contractAmountStr) ||
-            parseMoney(pickFirst(raw, ['contract_amount', 'amount', 'sozlesme_tutari']));
+            parseMoney(raw?.sozlesme_tutari) ||
+            parseMoney(tds[3]?.textContent);
 
-          const paidInfo = cleanPaymentCell(tds[idxPaid]);
-          const paidAmountNum =
-            paidInfo.amountNum || parseMoney(pickFirst(raw, ['paid_amount', 'total_paid', 'odenen_tutar']));
+          const hakedisArr = Array.isArray(raw?.hakedisler) ? raw.hakedisler : [];
+          const summary = summarizeHakedisler(hakedisArr);
+          const fallback = modalPaymentCache.get(normName) || null;
+
+          const latestDate = summary?.latestDate || fallback?.latestDate || null;
+          const latestAmountNum = summary?.latestAmountNum ?? fallback?.latestAmountNum ?? null;
+          const totalPaidAmountNum =
+            summary?.totalAmountNum ??
+            fallback?.totalAmountNum ??
+            parseMoney(tds[8]?.textContent);
+          const count = summary?.count || fallback?.count || hakedisArr.length || 0;
           const paidPct =
             contractAmountNum > 0
-              ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
+              ? Math.max(0, Math.min(100, Math.round((totalPaidAmountNum / contractAmountNum) * 100)))
               : 0;
 
           return {
             id: rowId || raw?.id || null,
             normName,
             orderNo,
-            name,
-            contractor:
-              readCellValue(tds[idxContractor]) ||
-              pickFirst(raw, ['contractor', 'vendor', 'company', 'yuklenici_firma', 'firma']) ||
-              '-',
-            duration: readCellValue(tds[idxDuration]) || pickFirst(raw, ['duration', 'isin_suresi']) || '',
+            name: raw?.is_adi || name,
+            contractor: raw?.yuklenici_firma || (tds[2]?.textContent || '').trim() || '-',
+            duration: raw?.is_suresi || (tds[4]?.textContent || '').trim() || '',
             startDate,
             endDate,
             diffDays: endDate ? diffDaysFromToday(endDate) : null,
-            contractAmountStr,
             contractAmountNum,
-            paidAmountNum,
-            paidCount: paidInfo.count,
             paidPct,
-            embeddedPay:
-              extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw)
+            pay: { latestDate, latestAmountNum, totalPaidAmountNum, count }
           };
         })
         .filter(Boolean);
     }
 
-    return memList.map((memRaw, i) => {
-      const name = pickFirst(memRaw, ['name', 'title', 'work_name', 'contract_name']) || '-';
+    return rawList.map((raw, i) => {
+      const name = raw.is_adi || raw.name || '-';
       const normName = normText(name);
-      const dbRaw =
-        (memRaw?.id != null ? remote?.contractsById?.get(String(memRaw.id)) : null) ||
-        remote?.contractsByName?.get(normName) ||
-        null;
-      const raw = dbRaw || memRaw;
+      const startDate = parseDate(raw.baslangic_tarihi || raw.sozlesme_tarihi);
+      const endDate = parseDate(raw.bitis_tarihi);
+      const contractAmountNum = parseMoney(raw.sozlesme_tutari);
+      const hakedisArr = Array.isArray(raw.hakedisler) ? raw.hakedisler : [];
+      const summary = summarizeHakedisler(hakedisArr);
+      const fallback = modalPaymentCache.get(normName) || null;
 
-      const startDate = parseDate(pickFirst(raw, ['start_date', 'work_start_date', 'contract_date']));
-      const endDate = parseDate(pickFirst(raw, ['end_date', 'finish_date', 'expiry_date']));
-      const contractAmountNum = parseMoney(pickFirst(raw, ['contract_amount', 'amount']));
-      const paidAmountNum = parseMoney(pickFirst(raw, ['paid_amount', 'total_paid']));
+      const latestDate = summary?.latestDate || fallback?.latestDate || null;
+      const latestAmountNum = summary?.latestAmountNum ?? fallback?.latestAmountNum ?? null;
+      const totalPaidAmountNum = summary?.totalAmountNum ?? fallback?.totalAmountNum ?? 0;
+      const count = summary?.count || fallback?.count || hakedisArr.length || 0;
       const paidPct =
         contractAmountNum > 0
-          ? Math.max(0, Math.min(100, Math.round((paidAmountNum / contractAmountNum) * 100)))
+          ? Math.max(0, Math.min(100, Math.round((totalPaidAmountNum / contractAmountNum) * 100)))
           : 0;
 
       return {
-        id: raw?.id || null,
+        id: raw.id || null,
         normName,
-        orderNo: i + 1,
+        orderNo: /^\d+$/.test(String(raw.sira_no || '')) ? parseInt(raw.sira_no, 10) : i + 1,
         name,
-        contractor: pickFirst(raw, ['contractor', 'vendor', 'company']) || '-',
-        duration: pickFirst(raw, ['duration']) || '',
+        contractor: raw.yuklenici_firma || '-',
+        duration: raw.is_suresi || '',
         startDate,
         endDate,
         diffDays: endDate ? diffDaysFromToday(endDate) : null,
-        contractAmountStr: formatMoneyCompact(contractAmountNum),
         contractAmountNum,
-        paidAmountNum,
-        paidCount: 0,
         paidPct,
-        embeddedPay: extractEmbeddedPaymentInfo(dbRaw) || extractEmbeddedPaymentInfo(memRaw)
+        pay: { latestDate, latestAmountNum, totalPaidAmountNum, count }
       };
     });
-  }
-
-  function resolvePaymentForContract(contract, remote) {
-    const dbTablePay =
-      (contract.id ? remote?.paymentsMap?.get(`id:${contract.id}`) : null) ||
-      (contract.normName ? remote?.paymentsMap?.get(`name:${contract.normName}`) : null) ||
-      null;
-
-    const emb = contract.embeddedPay || null;
-    const modalFallback = contract.normName ? modalPaymentCache.get(contract.normName) : null;
-
-    const latestDate =
-      emb?.latestDate ||
-      dbTablePay?.latestDate ||
-      modalFallback?.latestDate ||
-      null;
-
-    const latestAmountNum =
-      emb?.latestAmountNum ??
-      dbTablePay?.latestAmountNum ??
-      modalFallback?.latestAmountNum ??
-      null;
-
-    const totalPaidAmountNum =
-      contract.paidAmountNum > 0
-        ? contract.paidAmountNum
-        : emb?.totalAmountNum || dbTablePay?.totalAmountNum || modalFallback?.totalAmountNum || 0;
-
-    const count =
-      emb?.count || dbTablePay?.count || contract.paidCount || modalFallback?.count || 0;
-
-    return { latestDate, latestAmountNum, totalPaidAmountNum, count };
   }
 
   function getUrgencyTheme(item) {
@@ -752,15 +413,12 @@
     };
   }
 
-  async function render(forceRefresh = false) {
+  function render() {
     const section = document.getElementById('overviewContractsSummary');
     if (!section) return;
 
-    const myToken = ++renderToken;
-    const remote = await fetchRemoteData(forceRefresh);
-    if (myToken !== renderToken) return;
-
-    const items = [...getContractsData(remote)];
+    ++renderToken;
+    const items = [...buildContractsList()];
     if (sortMode === 'days') {
       items.sort((a, b) => {
         if (a.diffDays == null && b.diffDays == null) return a.orderNo - b.orderNo;
@@ -772,20 +430,11 @@
       items.sort((a, b) => a.orderNo - b.orderNo);
     }
 
-    const enriched = items.map((c) => ({
-      contract: c,
-      pay: resolvePaymentForContract(c, remote)
-    }));
-
-    const totalCount = enriched.length;
-    const criticalCount = enriched.filter(
-      (x) => x.contract.diffDays != null && x.contract.diffDays >= 0 && x.contract.diffDays <= 30
-    ).length;
-    const overdueCount = enriched.filter(
-      (x) => x.contract.diffDays != null && x.contract.diffDays < 0
-    ).length;
-    const totalPaid = enriched.reduce((sum, x) => sum + (x.pay.totalPaidAmountNum || 0), 0);
-    const totalContract = enriched.reduce((sum, x) => sum + (x.contract.contractAmountNum || 0), 0);
+    const totalCount = items.length;
+    const criticalCount = items.filter((x) => x.diffDays != null && x.diffDays >= 0 && x.diffDays <= 30).length;
+    const overdueCount = items.filter((x) => x.diffDays != null && x.diffDays < 0).length;
+    const totalPaid = items.reduce((sum, x) => sum + (x.pay.totalPaidAmountNum || 0), 0);
+    const totalContract = items.reduce((sum, x) => sum + (x.contractAmountNum || 0), 0);
     const overallPct = totalContract > 0 ? Math.min(100, Math.round((totalPaid / totalContract) * 100)) : 0;
 
     const headerHtml = `
@@ -801,7 +450,6 @@
             <p class="text-xs text-slate-500">Bitiş tarihine kalan gün, son hakediş tarihi ve toplam ödenen hakediş tutarı</p>
           </div>
         </div>
-
         <div class="flex items-center gap-2 flex-wrap">
           <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
             <button type="button" data-ov-sort="order"
@@ -821,10 +469,8 @@
       </div>
     `;
 
-    if (!enriched.length) {
-      section.innerHTML =
-        headerHtml +
-        '<div class="py-10 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
+    if (!items.length) {
+      section.innerHTML = headerHtml + '<div class="py-10 text-center text-sm text-slate-400">Kayıtlı sözleşmeli iş bulunamadı.</div>';
       return;
     }
 
@@ -844,17 +490,15 @@
         </div>
         <div class="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-2.5">
           <div class="text-[11px] font-medium text-emerald-700">Toplam Ödenen (%${overallPct})</div>
-          <div class="text-sm font-extrabold text-emerald-800 tabular-nums mt-1 truncate" title="${esc(formatMoneyCompact(totalPaid))}">
-            ${esc(formatMoneyCompact(totalPaid))}
-          </div>
+          <div class="text-sm font-extrabold text-emerald-800 tabular-nums mt-1 truncate">${esc(formatMoneyCompact(totalPaid))}</div>
         </div>
       </div>
     `;
 
-    const cardsHtml = enriched
-      .map(({ contract: c, pay }) => {
+    const cardsHtml = items
+      .map((c) => {
         const theme = getUrgencyTheme(c);
-
+        const pay = c.pay;
         const payDateText = pay.latestDate ? formatDateTR(pay.latestDate) : 'Tarih girilmemiş';
         const payDateSub =
           pay.latestAmountNum != null
@@ -863,61 +507,40 @@
               ? `${pay.count} hakediş kaydı`
               : 'Hakediş kaydı yok';
 
-        const totalPaidText = formatMoneyExact(pay.totalPaidAmountNum);
-        const totalPaidSub = `Toplamın %${c.paidPct}'i`;
-
-        const endLabel = c.endDate
-          ? `Bitiş: ${formatDateTR(c.endDate)}`
-          : c.duration
-            ? `Süre: ${c.duration} · Bitiş girilmemiş`
-            : 'Bitiş tarihi girilmemiş';
-
-        const startLabel = c.startDate ? `Başl: ${formatDateTR(c.startDate)}` : '';
-
         return `
           <div class="rounded-2xl border border-slate-200 border-l-4 ${theme.border} bg-white hover:shadow-md hover:border-indigo-200 transition p-4 flex flex-col justify-between gap-3">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-start gap-3 min-w-0">
-                <div class="w-8 h-8 rounded-xl ${theme.rankBg} font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">
-                  ${esc(c.orderNo)}
-                </div>
+                <div class="w-8 h-8 rounded-xl ${theme.rankBg} font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">${esc(c.orderNo)}</div>
                 <div class="min-w-0">
                   <div class="text-sm font-bold text-slate-900 leading-snug line-clamp-2" title="${esc(c.name)}">${esc(c.name)}</div>
                   <div class="text-xs text-slate-500 mt-1 truncate">${esc(c.contractor)}</div>
                 </div>
               </div>
-
               <div class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border ${theme.pillBg} text-center">
                 <div class="text-base font-extrabold leading-none tabular-nums">${esc(theme.bigVal)}</div>
                 <div class="text-[10px] font-semibold mt-1 opacity-90">${esc(theme.bigSub)}</div>
               </div>
             </div>
-
             <div>
               <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5 gap-2">
-                <span class="truncate">${esc(startLabel || (c.duration ? `Süre: ${c.duration}` : 'Zaman İlerlemesi'))}</span>
-                <span class="font-medium text-slate-700 whitespace-nowrap">${esc(endLabel)}</span>
+                <span class="truncate">${esc(c.startDate ? `Başl: ${formatDateTR(c.startDate)}` : (c.duration ? `Süre: ${c.duration}` : 'Zaman İlerlemesi'))}</span>
+                <span class="font-medium text-slate-700 whitespace-nowrap">${esc(c.endDate ? `Bitiş: ${formatDateTR(c.endDate)}` : 'Bitiş girilmemiş')}</span>
               </div>
               <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                 <div class="h-full ${theme.barCls} rounded-full transition-all duration-300" style="width:${theme.elapsedPct}%"></div>
               </div>
             </div>
-
             <div class="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-100">
               <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
                 <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Son Hakediş Tarihi</div>
-                <div class="text-xs font-bold ${pay.latestDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">
-                  ${esc(payDateText)}
-                </div>
+                <div class="text-xs font-bold ${pay.latestDate ? 'text-slate-900' : 'text-slate-500'} tabular-nums truncate">${esc(payDateText)}</div>
                 <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(payDateSub)}</div>
               </div>
-
               <div class="rounded-xl bg-slate-50 px-3 py-2 flex flex-col justify-center">
                 <div class="text-[10px] font-semibold text-slate-500 mb-0.5">Toplam Ödenen Hakediş Tutarı</div>
-                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate" title="${esc(totalPaidText)}">
-                  ${esc(totalPaidText)}
-                </div>
-                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${esc(totalPaidSub)}</div>
+                <div class="text-xs font-bold text-indigo-700 tabular-nums truncate">${esc(formatMoneyExact(pay.totalPaidAmountNum))}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">Toplamın %${c.paidPct}'i</div>
               </div>
             </div>
           </div>
@@ -928,9 +551,9 @@
     section.innerHTML = `${headerHtml}${kpiHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cardsHtml}</div>`;
   }
 
-  function scheduleRender(forceRefresh = false) {
+  function scheduleRender() {
     clearTimeout(renderTimer);
-    renderTimer = setTimeout(() => render(forceRefresh), 60);
+    renderTimer = setTimeout(render, 60);
   }
 
   function harvestModalPayments() {
@@ -943,49 +566,39 @@
     if (!activeModalContractName || !listEl) return;
 
     const rows = [...listEl.querySelectorAll('.grid')];
-    const map = new Map();
-    (rows.length ? rows : [listEl]).forEach((r, idx) => {
-      const dateInp = r.querySelector('input[type="date"]');
-      const amtInp = r.querySelector('input[type="number"]');
-      const d = dateInp ? parseDate(dateInp.value) : null;
-      const amt = amtInp ? parseMoney(amtInp.value) : 0;
-      if (d || amt > 0) upsertPaymentSummary(map, 'm', { date: d, amount: amt }, idx + 1);
-    });
-
-    const summary = map.get('m');
-    if (summary && (summary.latestDate || summary.totalAmountNum > 0)) {
+    const items = (rows.length ? rows : [listEl]).map((r) => ({
+      date: r.querySelector('input[type="date"]')?.value || '',
+      amount: r.querySelector('input[type="number"]')?.value || 0
+    }));
+    const summary = summarizeHakedisler(items);
+    if (summary) {
       modalPaymentCache.set(activeModalContractName, summary);
       persistModalFallbackCache();
-      render(false);
+      render();
     }
-  }
-
-  function scheduleHarvestModal() {
-    clearTimeout(harvestTimer);
-    harvestTimer = setTimeout(harvestModalPayments, 120);
   }
 
   function hookPaymentsModal() {
     if (typeof window.openPaymentsModal === 'function' && !window.openPaymentsModal.__ovHooked) {
-      const origOpen = window.openPaymentsModal;
+      const orig = window.openPaymentsModal;
       const hooked = (...args) => {
-        const out = origOpen.apply(window, args);
+        const out = orig.apply(window, args);
         [100, 350, 850].forEach((ms) => setTimeout(harvestModalPayments, ms));
         return out;
       };
       hooked.__ovHooked = true;
       window.openPaymentsModal = hooked;
     }
-
     if (typeof window.updatePaymentField === 'function' && !window.updatePaymentField.__ovHooked) {
-      const origUpdate = window.updatePaymentField;
-      const hookedUpdate = (...args) => {
-        const out = origUpdate.apply(window, args);
-        scheduleHarvestModal();
+      const orig = window.updatePaymentField;
+      const hooked = (...args) => {
+        const out = orig.apply(window, args);
+        clearTimeout(harvestTimer);
+        harvestTimer = setTimeout(harvestModalPayments, 120);
         return out;
       };
-      hookedUpdate.__ovHooked = true;
-      window.updatePaymentField = hookedUpdate;
+      hooked.__ovHooked = true;
+      window.updatePaymentField = hooked;
     }
   }
 
@@ -993,30 +606,19 @@
     const target = document.querySelector('#contractsTableSection tbody');
     if (!target || target.dataset.ovObserved === '1') return;
     target.dataset.ovObserved = '1';
-    new MutationObserver(() => scheduleRender(false)).observe(target, {
-      childList: true,
-      subtree: true
-    });
+    new MutationObserver(scheduleRender).observe(target, { childList: true, subtree: true });
   }
 
   document.addEventListener('click', (e) => {
     const sortBtn = e.target.closest('[data-ov-sort]');
     if (sortBtn) {
       sortMode = sortBtn.dataset.ovSort === 'days' ? 'days' : 'order';
-      render(false);
+      render();
       return;
     }
-
     if (e.target.closest('#paymentsModal button')) {
-      [150, 500, 1100].forEach((ms) =>
-        setTimeout(() => {
-          harvestModalPayments();
-          remoteCache = null;
-          render(false);
-        }, ms)
-      );
+      [150, 500, 1100].forEach((ms) => setTimeout(harvestModalPayments, ms));
     }
-
     if (e.target.closest('[data-nav-contracts]')) {
       document.getElementById('kkyOverviewSection')?.classList.add('hidden');
       document.getElementById('contractsStatsSection')?.classList.remove('hidden');
@@ -1024,55 +626,31 @@
     }
   });
 
-  window.addEventListener('storage', (e) => {
-    if (e.key === CONTRACTS_STORAGE_KEY || e.key === MODAL_PAY_STORAGE_KEY) {
-      remoteCache = null;
-      restoreModalFallbackCache();
-      scheduleRender(false);
-    }
-  });
-
   ['data:loaded', 'data:changed', 'payments:loaded', 'payments:changed', 'hakedis:changed'].forEach((ev) => {
     window.KKYBus?.on?.(ev, (p) => {
       if (!p?.module || p.module === 'contracts' || p.module === 'payments' || p.module === 'hakedis') {
-        remoteCache = null;
-        scheduleRender(false);
+        scheduleRender();
       }
     });
   });
 
   window.KKYOverviewContracts = Object.freeze({
-    refresh: () => {
-      remoteCache = null;
-      scheduleRender(false);
-    },
-    setContractTable: (tableName) => {
-      preferredContractTable = tableName || null;
-      failedTables.delete(tableName);
-      remoteCache = null;
-      scheduleRender(true);
-    },
-    setPaymentsTable: (tableName) => {
-      preferredPayTable = tableName || null;
-      failedTables.delete(tableName);
-      remoteCache = null;
-      scheduleRender(true);
-    }
+    refresh: scheduleRender,
+    setContractTable: scheduleRender,
+    setPaymentsTable: scheduleRender
   });
 
   restoreModalFallbackCache();
-
   document.addEventListener('DOMContentLoaded', () => {
     hookPaymentsModal();
     observeContractsTable();
-    scheduleRender(false);
+    scheduleRender();
   });
-
   [400, 1400].forEach((ms) =>
     setTimeout(() => {
       hookPaymentsModal();
       observeContractsTable();
-      render(false);
+      render();
     }, ms)
   );
 })();
