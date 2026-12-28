@@ -376,6 +376,82 @@
     } catch (_) {}
   }
 
+  function readAllFromIndexedDB() {
+    return new Promise((resolve) => {
+      const out = [];
+      if (!window.indexedDB || typeof indexedDB.databases !== 'function') {
+        resolve(out);
+        return;
+      }
+
+      indexedDB.databases().then((dbs) => {
+        if (!Array.isArray(dbs) || !dbs.length) {
+          resolve(out);
+          return;
+        }
+
+        let pending = dbs.length;
+        dbs.forEach((dbInfo) => {
+          const name = dbInfo?.name;
+          if (!name) {
+            if (--pending === 0) resolve(out);
+            return;
+          }
+
+          let req;
+          try {
+            req = indexedDB.open(name);
+          } catch (_) {
+            if (--pending === 0) resolve(out);
+            return;
+          }
+
+          req.onerror = () => {
+            if (--pending === 0) resolve(out);
+          };
+
+          req.onsuccess = () => {
+            const db = req.result;
+            const stores = [...db.objectStoreNames];
+            if (!stores.length) {
+              db.close();
+              if (--pending === 0) resolve(out);
+              return;
+            }
+
+            let storePending = stores.length;
+            stores.forEach((storeName) => {
+              try {
+                const tx = db.transaction(storeName, 'readonly');
+                const st = tx.objectStore(storeName);
+                const getAllReq = st.getAll();
+                getAllReq.onsuccess = () => {
+                  const rows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+                  rows.forEach((r) => out.push({ storeName, row: r }));
+                  if (--storePending === 0) {
+                    db.close();
+                    if (--pending === 0) resolve(out);
+                  }
+                };
+                getAllReq.onerror = () => {
+                  if (--storePending === 0) {
+                    db.close();
+                    if (--pending === 0) resolve(out);
+                  }
+                };
+              } catch (_) {
+                if (--storePending === 0) {
+                  db.close();
+                  if (--pending === 0) resolve(out);
+                }
+              }
+            });
+          };
+        });
+      }).catch(() => resolve(out));
+    });
+  }
+
   async function fetchRemoteData(force = false) {
     if (!force && remoteCache && Date.now() - remoteFetchedAt < 15000) {
       return remoteCache;
@@ -385,7 +461,22 @@
     const contractsByName = new Map();
     const paymentsMap = new Map();
 
-    // 1. KKYDb varsa doğrudan çek
+    // 1. IndexedDB kayıtlarını tara
+    const idbItems = await readAllFromIndexedDB();
+    idbItems.forEach(({ row }, idx) => {
+      if (!row || typeof row !== 'object') return;
+      const name = pickFirst(row, ['name', 'title', 'work_name', 'contract_name', 'isin_adi']);
+      if (name && (Array.isArray(row.payments) || row.contract_amount != null || row.end_date != null)) {
+        if (row.id != null) contractsById.set(String(row.id), row);
+        contractsByName.set(normText(name), row);
+      }
+      const cid = pickFirst(row, CONTRACT_ID_KEYS);
+      if (cid) {
+        upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
+      }
+    });
+
+    // 2. KKYDb varsa çek
     if (typeof window.KKYDb?.getContracts === 'function') {
       try {
         const list = await window.KKYDb.getContracts();
@@ -399,7 +490,7 @@
       } catch (_) {}
     }
 
-    // 2. Supabase ana sözleşme + ayrı hakediş tablolarını çek
+    // 3. Supabase varsa çek
     const client = window.supabaseClient || window.supabase;
     if (client?.from) {
       const contractTables = preferredContractTable
@@ -603,7 +694,6 @@
     const emb = contract.embeddedPay || null;
     const modalFallback = contract.normName ? modalPaymentCache.get(contract.normName) : null;
 
-    // Canlı DB/bellek kaynağı önceliklidir; yoksa modal fallback kullanılır
     const latestDate =
       emb?.latestDate ||
       dbTablePay?.latestDate ||
