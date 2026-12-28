@@ -683,6 +683,7 @@ create policy "dev_all_access" on public.sozlesmeli_isler
 <script src="./js/router.js"></script>
 <script src="./js/audit.js"></script>
 <script src="./js/contracts.js"></script>
+<script src="./js/personnel.js"></script>   
 <script>
 (function () {
     'use strict';
@@ -1543,6 +1544,8 @@ create policy "dev_all_access" on public.sozlesmeli_isler
             setAuthMode('login');
             window.KKYContracts.init();
             await window.KKYContracts.loadContracts(true);
+            window.KKYPersonnel.init();
+            await window.KKYPersonnel.load();
             loadDashboardModuleOnce();
         },
         onRecovery: () => {
