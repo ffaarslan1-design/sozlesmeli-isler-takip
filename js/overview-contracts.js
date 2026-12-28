@@ -4,13 +4,12 @@
   const CONTRACTS_STORAGE_KEY = 'sozlesmeli_isler_data_v2';
   const MODAL_PAY_STORAGE_KEY = 'kky_ov_modal_payments_v1';
 
-  // Gerçek tablo adını bilmiyorsan 404 üretmemek için kapalı tutuyoruz.
-  // İstersen KKYOverviewContracts.setPaymentsTable('tablo_adi') ile açabilirsin.
-  const ENABLE_REMOTE_TABLE_PROBE = false;
+  const ENABLE_REMOTE_TABLE_PROBE = true;
+  const ENABLE_PAYMENT_TABLE_PROBE = false;
 
   let sortMode = 'order';
   let preferredPayTable = null;
-  let preferredContractTable = null;
+  let preferredContractTable = 'sozlesmeli_isler';
   let remoteCache = null;
   let remoteFetchedAt = 0;
   let renderTimer = null;
@@ -22,6 +21,7 @@
   const modalPaymentCache = new Map();
 
   const CONTRACT_TABLE_CANDIDATES = [
+    'sozlesmeli_isler',
     'contracts',
     'kky_contracts',
     'sozlesmeler',
@@ -45,7 +45,13 @@
   const CONTRACTOR_KEYS = ['yuklenici_firma', 'contractor', 'vendor', 'company', 'firma'];
   const DURATION_KEYS = ['is_suresi', 'isin_suresi', 'duration'];
   const AMOUNT_TOTAL_KEYS = ['sozlesme_tutari', 'contract_amount', 'amount'];
-  const START_DATE_KEYS = ['baslangic_tarihi', 'start_date', 'work_start_date', 'sozlesme_tarihi', 'contract_date'];
+  const START_DATE_KEYS = [
+    'baslangic_tarihi',
+    'start_date',
+    'work_start_date',
+    'sozlesme_tarihi',
+    'contract_date'
+  ];
   const END_DATE_KEYS = ['bitis_tarihi', 'end_date', 'finish_date', 'expiry_date'];
 
   const DATE_KEYS = [
@@ -454,6 +460,11 @@
             if (row?.id != null) contractsById.set(String(row.id), row);
             const n = normText(pickFirst(row, NAME_KEYS));
             if (n) contractsByName.set(n, row);
+            const emb = extractEmbeddedPaymentInfo(row);
+            if (emb) {
+              if (row?.id != null) paymentsMap.set(`id:${row.id}`, emb);
+              if (n) paymentsMap.set(`name:${n}`, emb);
+            }
           });
         }
       } catch (_) {}
@@ -473,26 +484,33 @@
             if (row?.id != null) contractsById.set(String(row.id), row);
             const n = normText(pickFirst(row, NAME_KEYS));
             if (n) contractsByName.set(n, row);
+            const emb = extractEmbeddedPaymentInfo(row);
+            if (emb) {
+              if (row?.id != null) paymentsMap.set(`id:${row.id}`, emb);
+              if (n) paymentsMap.set(`name:${n}`, emb);
+            }
           });
           break;
         }
       }
 
-      const payTables = preferredPayTable
-        ? [preferredPayTable]
-        : PAYMENT_TABLE_CANDIDATES;
+      if (ENABLE_PAYMENT_TABLE_PROBE || preferredPayTable) {
+        const payTables = preferredPayTable
+          ? [preferredPayTable]
+          : PAYMENT_TABLE_CANDIDATES;
 
-      for (const table of payTables) {
-        const data = await safeSelectAll(client, table);
-        if (data && data.length) {
-          preferredPayTable = table;
-          data.forEach((row, idx) => {
-            const cid = pickFirst(row, CONTRACT_ID_KEYS);
-            const cname = pickFirst(row, ['contract_name', 'work_name', 'is_adi', 'name', 'isin_adi']);
-            if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
-            if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
-          });
-          break;
+        for (const table of payTables) {
+          const data = await safeSelectAll(client, table);
+          if (data && data.length) {
+            preferredPayTable = table;
+            data.forEach((row, idx) => {
+              const cid = pickFirst(row, CONTRACT_ID_KEYS);
+              const cname = pickFirst(row, ['contract_name', 'work_name', 'is_adi', 'name', 'isin_adi']);
+              if (cid) upsertPaymentSummary(paymentsMap, `id:${cid}`, row, idx + 1);
+              if (cname) upsertPaymentSummary(paymentsMap, `name:${normText(cname)}`, row, idx + 1);
+            });
+            break;
+          }
         }
       }
     }
