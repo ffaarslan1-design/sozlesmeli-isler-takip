@@ -413,5 +413,4 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-```[cite: 4]
 
