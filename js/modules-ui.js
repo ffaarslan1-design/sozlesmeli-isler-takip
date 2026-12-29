@@ -153,11 +153,16 @@
   let currentModule = null;
   let editingId = null;
   let isSubmitting = false;
+  let pendingDelete = null;
 
   function esc(v) {
     const d = document.createElement('div');
     d.textContent = v == null ? '' : String(v);
     return d.innerHTML;
+  }
+
+  function isSafeUrl(val) {
+    return typeof val === 'string' && /^https?:\/\//i.test(val.trim());
   }
 
   function shortText(v, max = 48) {
@@ -194,6 +199,10 @@
     return `<span class="px-2.5 py-1 text-xs font-semibold rounded-full ${cls}">${esc(status)}</span>`;
   }
 
+  function getRecordLabel(mod, r) {
+    return r?.name || r?.title || r?.full_name || `Kayıt #${r?.id ?? ''}`;
+  }
+
   function getRows(mod) {
     if (mod === 'personnel') {
       return window.KKYPersonnel?.getAll?.() || window.KKYModules?.getItems?.('personnel') || [];
@@ -208,6 +217,159 @@
       btn.classList.toggle('text-white', active);
       btn.classList.toggle('text-slate-600', !active);
     });
+  }
+
+  function notifyError(msg) {
+    console.error('[KKYModulesUI]', msg);
+    if (typeof window.showToast === 'function') window.showToast(msg, 'error');
+    else if (typeof window.KKYToast?.error === 'function') window.KKYToast.error(msg);
+  }
+
+  function notifyInfo(msg) {
+    if (typeof window.showToast === 'function') window.showToast(msg, 'success');
+    else if (typeof window.KKYToast?.success === 'function') window.KKYToast.success(msg);
+  }
+
+  function ensureDetailModal() {
+    let el = document.getElementById('kkyDetailModal');
+    if (el) return el;
+
+    el = document.createElement('div');
+    el.id = 'kkyDetailModal';
+    el.className = 'fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4';
+    el.innerHTML = `
+      <div class="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+        <div class="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200">
+          <div>
+            <p id="kkyDetailModuleLabel" class="text-xs font-semibold uppercase tracking-wider text-indigo-600"></p>
+            <h3 id="kkyDetailTitle" class="text-lg font-bold text-slate-900 mt-0.5"></h3>
+          </div>
+          <button type="button" data-detail-close class="px-2.5 py-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer">✕</button>
+        </div>
+        <div id="kkyDetailBody" class="px-6 py-5 max-h-[68vh] overflow-y-auto space-y-3"></div>
+        <div class="flex items-center justify-end gap-2 px-6 py-3.5 border-t border-slate-200 bg-slate-50">
+          <button type="button" data-detail-close class="px-4 py-2 text-sm font-medium rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer">Kapat</button>
+          <button type="button" id="kkyDetailEditBtn" class="hidden px-4 py-2 text-sm font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">Düzenle</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function formatDetailValue(field, record) {
+    const val = record?.[field.key];
+    if (val == null || String(val).trim() === '') {
+      return '<span class="text-slate-400">-</span>';
+    }
+    if (field.key === 'status') {
+      return statusBadge(val);
+    }
+    if (field.key === 'active_env') {
+      const isProd = val === 'prod';
+      return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full ${isProd ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${isProd ? 'CANLI (prod)' : 'TEST (test)'}</span>`;
+    }
+    if (field.type === 'url' && isSafeUrl(val)) {
+      return `
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="${esc(val)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline break-all">${esc(val)}</a>
+          <button type="button" data-copy-url="${esc(val)}" class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Kopyala</button>
+        </div>
+      `;
+    }
+    if (field.type === 'date') return esc(formatDate(val));
+    if (field.type === 'datetime-local') return esc(formatDateTime(val));
+    if (field.type === 'number') return `${Number(val) || 0}%`;
+    return `<div class="whitespace-pre-wrap break-words text-slate-800">${esc(val)}</div>`;
+  }
+
+  function openDetailModal(mod, record) {
+    const schema = SCHEMAS[mod];
+    if (!schema || !record) return;
+
+    const modal = ensureDetailModal();
+    const canWrite = window.KKYAuth?.canWrite?.() ?? false;
+
+    document.getElementById('kkyDetailModuleLabel').textContent = schema.title;
+    document.getElementById('kkyDetailTitle').textContent = getRecordLabel(mod, record);
+
+    const body = document.getElementById('kkyDetailBody');
+    body.innerHTML = `
+      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        ${schema.fields
+          .map((f) => {
+            const fullWidth = f.type === 'textarea' || f.type === 'url' ? 'sm:col-span-2' : '';
+            return `
+              <div class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 ${fullWidth}">
+                <dt class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">${esc(f.label.replace(/\s*\*$/, ''))}</dt>
+                <dd class="text-sm">${formatDetailValue(f, record)}</dd>
+              </div>
+            `;
+          })
+          .join('')}
+      </dl>
+    `;
+
+    const editBtn = document.getElementById('kkyDetailEditBtn');
+    if (editBtn) {
+      editBtn.classList.toggle('hidden', !canWrite);
+      editBtn.dataset.detailEditMod = mod;
+      editBtn.dataset.detailEditId = String(record.id);
+    }
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+
+  function closeDetailModal() {
+    const modal = document.getElementById('kkyDetailModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+
+  function ensureConfirmModal() {
+    let el = document.getElementById('kkyConfirmModal');
+    if (el) return el;
+
+    el = document.createElement('div');
+    el.id = 'kkyConfirmModal';
+    el.className = 'fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/50 p-4';
+    el.innerHTML = `
+      <div class="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200">
+          <h3 class="text-base font-bold text-slate-900">Silme Onayı</h3>
+        </div>
+        <div class="px-6 py-5 space-y-2">
+          <p id="kkyConfirmMessage" class="text-sm text-slate-700"></p>
+          <p class="text-xs text-slate-500">Bu işlem geri alınamaz.</p>
+        </div>
+        <div class="flex items-center justify-end gap-2 px-6 py-3.5 border-t border-slate-200 bg-slate-50">
+          <button type="button" id="kkyConfirmNoBtn" class="px-4 py-2 text-sm font-medium rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer">Hayır</button>
+          <button type="button" id="kkyConfirmYesBtn" class="px-4 py-2 text-sm font-semibold rounded-xl bg-rose-600 text-white hover:bg-rose-700 cursor-pointer">Evet, Sil</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function openDeleteConfirm(mod, record) {
+    pendingDelete = { mod, id: record.id };
+    const modal = ensureConfirmModal();
+    const label = getRecordLabel(mod, record);
+    document.getElementById('kkyConfirmMessage').innerHTML =
+      `<strong>${esc(label)}</strong> kaydını silmek istediğinize emin misiniz?`;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+
+  function closeDeleteConfirm() {
+    const modal = document.getElementById('kkyConfirmModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    pendingDelete = null;
   }
 
   function renderTable() {
@@ -246,6 +408,7 @@
           <tr class="hover:bg-slate-50">
             ${cells}
             <td class="py-3 px-4 text-center whitespace-nowrap">
+              <button type="button" data-mod-detail="${esc(r.id)}" class="px-2.5 py-1 text-xs rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 mr-1 cursor-pointer">Detay</button>
               ${canWrite ? `<button type="button" data-mod-edit="${esc(r.id)}" class="px-2.5 py-1 text-xs rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 mr-1 cursor-pointer">Düzenle</button>` : ''}
               ${canDelete ? `<button type="button" data-mod-del="${esc(r.id)}" class="px-2.5 py-1 text-xs rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer">Sil</button>` : ''}
             </td>
@@ -377,7 +540,7 @@
       payload.active_env = payload.active_env === 'prod' ? 'prod' : 'test';
 
       for (const key of ['test_url', 'prod_url']) {
-        if (payload[key] && !/^https?:\/\//i.test(payload[key])) {
+        if (payload[key] && !isSafeUrl(payload[key])) {
           throw new Error(`${key === 'test_url' ? 'Test URL' : 'Canlı URL'} http:// veya https:// ile başlamalıdır.`);
         }
       }
@@ -385,11 +548,17 @@
     return payload;
   }
 
-  function notifyError(msg) {
-    console.error('[KKYModulesUI]', msg);
-    if (typeof window.showToast === 'function') window.showToast(msg, 'error');
-    else if (typeof window.KKYToast?.error === 'function') window.KKYToast.error(msg);
-  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (pendingDelete) {
+      closeDeleteConfirm();
+      return;
+    }
+    const detailModal = document.getElementById('kkyDetailModal');
+    if (detailModal && !detailModal.classList.contains('hidden')) {
+      closeDetailModal();
+    }
+  });
 
   document.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-module-tab]');
@@ -418,6 +587,43 @@
       return;
     }
 
+    if (e.target.closest('[data-detail-close]') || e.target.id === 'kkyDetailModal') {
+      closeDetailModal();
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-url]');
+    if (copyBtn) {
+      const url = copyBtn.dataset.copyUrl || '';
+      try {
+        await navigator.clipboard?.writeText(url);
+        notifyInfo('URL panoya kopyalandı.');
+      } catch {
+        notifyError('URL kopyalanamadı.');
+      }
+      return;
+    }
+
+    const detailEditBtn = e.target.closest('#kkyDetailEditBtn');
+    if (detailEditBtn) {
+      const mod = detailEditBtn.dataset.detailEditMod;
+      const id = detailEditBtn.dataset.detailEditId;
+      const row = getRows(mod).find((r) => String(r.id) === String(id));
+      closeDetailModal();
+      if (row) {
+        currentModule = mod;
+        openModal(row);
+      }
+      return;
+    }
+
+    const detailBtn = e.target.closest('[data-mod-detail]');
+    if (detailBtn) {
+      const row = getRows(currentModule).find((r) => String(r.id) === String(detailBtn.dataset.modDetail));
+      if (row) openDetailModal(currentModule, row);
+      return;
+    }
+
     const editBtn = e.target.closest('[data-mod-edit]');
     if (editBtn) {
       const row = getRows(currentModule).find((r) => String(r.id) === String(editBtn.dataset.modEdit));
@@ -427,18 +633,36 @@
 
     const delBtn = e.target.closest('[data-mod-del]');
     if (delBtn) {
-      const id = delBtn.dataset.modDel;
+      const row = getRows(currentModule).find((r) => String(r.id) === String(delBtn.dataset.modDel));
+      if (row) openDeleteConfirm(currentModule, row);
+      return;
+    }
+
+    if (e.target.closest('#kkyConfirmNoBtn') || e.target.id === 'kkyConfirmModal') {
+      closeDeleteConfirm();
+      return;
+    }
+
+    if (e.target.closest('#kkyConfirmYesBtn')) {
+      if (!pendingDelete) return;
+      const { mod, id } = pendingDelete;
+      const yesBtn = e.target.closest('#kkyConfirmYesBtn');
+      if (yesBtn) yesBtn.disabled = true;
+
       try {
-        const res = currentModule === 'personnel'
+        const res = mod === 'personnel'
           ? await window.KKYPersonnel?.remove?.(id)
-          : await window.KKYModules?.removeItem?.(currentModule, id);
+          : await window.KKYModules?.removeItem?.(mod, id);
         if (res?.ok === false) {
           notifyError(res.error || 'Kayıt silinemedi.');
           return;
         }
+        closeDeleteConfirm();
         renderTable();
       } catch (err) {
         notifyError(err?.message || 'Silme sırasında hata oluştu.');
+      } finally {
+        if (yesBtn) yesBtn.disabled = false;
       }
     }
   });
