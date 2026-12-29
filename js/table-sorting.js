@@ -40,9 +40,24 @@
   ];
 
   const state = new Map();
-  const busyTables = new WeakSet();
-  let scanTimer = null;
   let observer = null;
+  let paused = false;
+  let scanTimer = null;
+
+  function withObserverPaused(fn) {
+    paused = true;
+    observer?.disconnect();
+    try {
+      return fn();
+    } finally {
+      setTimeout(() => {
+        paused = false;
+        if (document.body && observer) {
+          observer.observe(document.body, { childList: true, subtree: true });
+        }
+      }, 80);
+    }
+  }
 
   function getActiveModuleKey(table, cfg, globalIdx) {
     if (cfg.id === 'module-workspace') {
@@ -144,13 +159,10 @@
       frag.appendChild(tr);
     });
 
-    busyTables.add(table);
-    try {
+    withObserverPaused(() => {
       tbody.appendChild(frag);
       updateIndicators(table, colIdx, dir);
-    } finally {
-      setTimeout(() => busyTables.delete(table), 0);
-    }
+    });
 
     if (shouldRefreshOverview && cfg.id === 'contracts') {
       window.KKYOverviewContracts?.refresh?.();
@@ -165,8 +177,7 @@
   }
 
   function enhanceTable(table, cfg, globalIdx) {
-    if (busyTables.has(table)) return;
-    const thead = table.tHead;
+    const thead = table.tHead || table.querySelector('thead');
     if (!thead) return;
     const headerRow = thead.rows[thead.rows.length - 1];
     if (!headerRow) return;
@@ -174,10 +185,14 @@
     const tableKey = getActiveModuleKey(table, cfg, globalIdx);
     const saved = state.get(tableKey);
 
-    busyTables.add(table);
-    try {
+    withObserverPaused(() => {
       [...headerRow.cells].forEach((th, idx) => {
-        const rawLabel = (th.textContent || '').replace(/[⇅▲▼]/g, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
+        const rawLabel = (th.textContent || '')
+          .replace(/[⇅▲▼]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLocaleLowerCase('tr-TR');
+
         if (!rawLabel || rawLabel === '#' || /işlem|aksiyon|detay|sil|düzenle/.test(rawLabel)) return;
 
         th.dataset.sortCol = String(idx);
@@ -204,12 +219,11 @@
         updateIndicators(table, saved.col, saved.dir);
       }
       renumberRows(table, cfg);
-    } finally {
-      setTimeout(() => busyTables.delete(table), 0);
-    }
+    });
   }
 
   function scan() {
+    if (paused) return;
     const allTables = [...document.querySelectorAll('table')];
     TABLE_CONFIGS.forEach((cfg) => {
       document.querySelectorAll(cfg.selector).forEach((table) => {
@@ -219,6 +233,7 @@
   }
 
   function scheduleScan() {
+    if (paused) return;
     clearTimeout(scanTimer);
     scanTimer = setTimeout(scan, 150);
   }
@@ -226,24 +241,19 @@
   function startObserver() {
     if (observer || !document.body) return;
     observer = new MutationObserver((mutations) => {
-      let shouldScan = false;
+      if (paused) return;
       for (const m of mutations) {
-        const hostTable = m.target?.closest?.('table');
-        if (hostTable && busyTables.has(hostTable)) continue;
-
         const nodes = [...m.addedNodes, ...m.removedNodes];
-        if (nodes.length === 0) continue;
+        if (!nodes.length) continue;
         const onlySortInd = nodes.every(
           (n) => n.nodeType === 1 && n.classList?.contains('kky-sort-ind')
         );
         if (!onlySortInd) {
-          shouldScan = true;
+          scheduleScan();
           break;
         }
       }
-      if (shouldScan) scheduleScan();
     });
-
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
