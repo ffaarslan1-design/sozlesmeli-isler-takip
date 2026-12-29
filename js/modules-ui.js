@@ -839,6 +839,4 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-```[cite: 3, 4, 6]
 
-İstersen bir sonraki adımda **Sözleşmeler** sekmesine de aynı **PDF Rapor** butonunu ekleyebiliriz.
