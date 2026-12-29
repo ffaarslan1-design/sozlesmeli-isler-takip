@@ -234,6 +234,3 @@
 
   window.KKYTableSorting = Object.freeze({ refresh: scan });
 })();
-```[cite: 3]
-
-Kaydedip **Ctrl + Shift + R** ile yeniledikten sonra **Uygulamalar** sekmesinde bir başlığa tıklayıp sıranın geri dönmediğini kontrol edebilirsin.
