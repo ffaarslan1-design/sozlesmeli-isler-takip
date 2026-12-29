@@ -40,8 +40,9 @@
   ];
 
   const state = new Map();
-  let isSorting = false;
+  const busyTables = new WeakSet();
   let scanTimer = null;
+  let observer = null;
 
   function getActiveModuleKey(table, cfg, globalIdx) {
     if (cfg.id === 'module-workspace') {
@@ -106,9 +107,11 @@
       if (!ind) return;
       if (idx === activeCol) {
         ind.textContent = dir === 'asc' ? '▲' : '▼';
+        ind.style.opacity = '1';
         th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
       } else {
         ind.textContent = '⇅';
+        ind.style.opacity = '0.55';
         th.setAttribute('aria-sort', 'none');
       }
     });
@@ -125,15 +128,11 @@
     });
   }
 
-  function sortTable(table, cfg, tableKey, colIdx) {
+  function applySort(table, cfg, tableKey, colIdx, dir, shouldRefreshOverview) {
     const tbody = table.tBodies[0];
     if (!tbody) return;
     const rows = [...tbody.rows];
     if (rows.length < 2) return;
-
-    const prev = state.get(tableKey) || { col: -1, dir: 'desc' };
-    const dir = prev.col === colIdx && prev.dir === 'asc' ? 'desc' : 'asc';
-    state.set(tableKey, { col: colIdx, dir });
 
     rows.sort((ra, rb) => compareValues(getCellValue(ra, colIdx), getCellValue(rb, colIdx), dir));
 
@@ -145,22 +144,28 @@
       frag.appendChild(tr);
     });
 
-    isSorting = true;
+    busyTables.add(table);
     try {
       tbody.appendChild(frag);
       updateIndicators(table, colIdx, dir);
     } finally {
-      setTimeout(() => {
-        isSorting = false;
-      }, 60);
+      setTimeout(() => busyTables.delete(table), 0);
     }
 
-    if (cfg.id === 'contracts') {
+    if (shouldRefreshOverview && cfg.id === 'contracts') {
       window.KKYOverviewContracts?.refresh?.();
     }
   }
 
+  function onHeaderClick(table, cfg, tableKey, colIdx) {
+    const prev = state.get(tableKey) || { col: -1, dir: 'desc' };
+    const dir = prev.col === colIdx && prev.dir === 'asc' ? 'desc' : 'asc';
+    state.set(tableKey, { col: colIdx, dir });
+    applySort(table, cfg, tableKey, colIdx, dir, true);
+  }
+
   function enhanceTable(table, cfg, globalIdx) {
+    if (busyTables.has(table)) return;
     const thead = table.tHead;
     if (!thead) return;
     const headerRow = thead.rows[thead.rows.length - 1];
@@ -169,43 +174,42 @@
     const tableKey = getActiveModuleKey(table, cfg, globalIdx);
     const saved = state.get(tableKey);
 
-    if (thead.dataset.kkySortReady === '1' && headerRow.querySelector('.kky-sort-ind')) {
+    busyTables.add(table);
+    try {
+      [...headerRow.cells].forEach((th, idx) => {
+        const rawLabel = (th.textContent || '').replace(/[⇅▲▼]/g, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
+        if (!rawLabel || rawLabel === '#' || /işlem|aksiyon|detay|sil|düzenle/.test(rawLabel)) return;
+
+        th.dataset.sortCol = String(idx);
+        th.style.cursor = 'pointer';
+        th.style.userSelect = 'none';
+        if (!th.getAttribute('aria-sort')) th.setAttribute('aria-sort', 'none');
+
+        let ind = th.querySelector('.kky-sort-ind');
+        if (!ind) {
+          ind = document.createElement('span');
+          ind.className = 'kky-sort-ind';
+          ind.textContent = '⇅';
+          ind.style.cssText = 'margin-left:6px;font-size:10px;opacity:0.55;';
+          th.appendChild(ind);
+        }
+
+        if (th.dataset.kkySortBound !== '1') {
+          th.dataset.kkySortBound = '1';
+          th.addEventListener('click', () => onHeaderClick(table, cfg, tableKey, idx));
+        }
+      });
+
       if (saved && saved.col >= 0) {
         updateIndicators(table, saved.col, saved.dir);
       }
-      return;
+      renumberRows(table, cfg);
+    } finally {
+      setTimeout(() => busyTables.delete(table), 0);
     }
-
-    thead.dataset.kkySortReady = '1';
-
-    [...headerRow.cells].forEach((th, idx) => {
-      const label = (th.textContent || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
-      if (!label || label === '#' || /işlem|aksiyon|detay|sil|düzenle/.test(label)) return;
-
-      th.dataset.sortCol = String(idx);
-      th.style.cursor = 'pointer';
-      th.style.userSelect = 'none';
-      th.setAttribute('aria-sort', 'none');
-
-      if (!th.querySelector('.kky-sort-ind')) {
-        const ind = document.createElement('span');
-        ind.className = 'kky-sort-ind';
-        ind.textContent = '⇅';
-        ind.style.cssText = 'margin-left:6px;font-size:10px;opacity:0.55;';
-        th.appendChild(ind);
-      }
-
-      if (th.dataset.kkySortBound !== '1') {
-        th.dataset.kkySortBound = '1';
-        th.addEventListener('click', () => sortTable(table, cfg, tableKey, idx));
-      }
-    });
-
-    renumberRows(table, cfg);
   }
 
   function scan() {
-    if (isSorting) return;
     const allTables = [...document.querySelectorAll('table')];
     TABLE_CONFIGS.forEach((cfg) => {
       document.querySelectorAll(cfg.selector).forEach((table) => {
@@ -215,21 +219,43 @@
   }
 
   function scheduleScan() {
-    if (isSorting) return;
     clearTimeout(scanTimer);
-    scanTimer = setTimeout(scan, 120);
+    scanTimer = setTimeout(scan, 150);
   }
 
-  document.addEventListener('DOMContentLoaded', scan);
-  new MutationObserver((mutations) => {
-    if (isSorting) return;
-    const onlySortInd = mutations.every((m) =>
-      [...m.addedNodes, ...m.removedNodes].every(
-        (n) => n.nodeType === 1 && n.classList?.contains('kky-sort-ind')
-      )
-    );
-    if (!onlySortInd) scheduleScan();
-  }).observe(document.body || document.documentElement, { childList: true, subtree: true });
+  function startObserver() {
+    if (observer || !document.body) return;
+    observer = new MutationObserver((mutations) => {
+      let shouldScan = false;
+      for (const m of mutations) {
+        const hostTable = m.target?.closest?.('table');
+        if (hostTable && busyTables.has(hostTable)) continue;
+
+        const nodes = [...m.addedNodes, ...m.removedNodes];
+        if (nodes.length === 0) continue;
+        const onlySortInd = nodes.every(
+          (n) => n.nodeType === 1 && n.classList?.contains('kky-sort-ind')
+        );
+        if (!onlySortInd) {
+          shouldScan = true;
+          break;
+        }
+      }
+      if (shouldScan) scheduleScan();
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    scan();
+    startObserver();
+  });
+
+  if (document.body) {
+    scan();
+    startObserver();
+  }
   setTimeout(scan, 400);
 
   window.KKYTableSorting = Object.freeze({ refresh: scan });
