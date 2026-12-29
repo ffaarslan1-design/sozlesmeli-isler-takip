@@ -13,7 +13,6 @@
       keepFirstOrder: true
     }
   ];
-
   const state = new Map();
   let observer = null;
   let paused = false;
