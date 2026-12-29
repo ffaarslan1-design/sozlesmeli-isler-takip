@@ -213,17 +213,17 @@
 
             <div class="flex flex-wrap items-center gap-2">
                 <button id="btnMigrateLocal" type="button" title="Tarayıcıdaki yerel verileri Supabase'e aktar"
-                    class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded-xl hover:bg-sky-100 transition cursor-pointer">
+                    class="hidden inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded-xl hover:bg-sky-100 transition cursor-pointer">
                     <i class="fa-solid fa-cloud-arrow-up"></i>
                     <span>Yerel Verileri Aktar</span>
                 </button>
                 <button id="btnOpenSettings" type="button"
-                    class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200/80 transition cursor-pointer">
+                    class="hidden inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200/80 transition cursor-pointer">
                     <i class="fa-solid fa-database"></i>
                     <span>Supabase Ayarları</span>
                 </button>
                 <button id="btnExportCsv" type="button"
-                    class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition cursor-pointer">
+                    class="hidden inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition cursor-pointer">
                     <i class="fa-solid fa-file-excel"></i>
                     <span>Excel / CSV İndir</span>
                 </button>
@@ -319,33 +319,32 @@
             </div>
         </div>
 
-    
         <section id="overviewContractsSummary" class="mt-6 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-  <div class="flex items-center justify-between gap-3 mb-4">
-    <div>
-      <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
-      <p class="text-xs text-slate-500">Kalan süre ve son hakediş tarihi</p>
-    </div>
-    <button type="button" data-nav-contracts class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer">
-      Tüm Sözleşmeler
-    </button>
-  </div>
+            <div class="flex items-center justify-between gap-3 mb-4">
+                <div>
+                    <h3 class="text-base font-bold text-slate-900">Sözleşmeli İşler Özeti</h3>
+                    <p class="text-xs text-slate-500">Kalan süre ve son hakediş tarihi</p>
+                </div>
+                <button type="button" data-nav-contracts class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer">
+                    Tüm Sözleşmeler
+                </button>
+            </div>
 
-  <div class="overflow-x-auto">
-    <table class="w-full text-sm text-left border-collapse">
-      <thead>
-        <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500">
-          <th class="py-2.5 px-3">İşin Adı</th>
-          <th class="py-2.5 px-3">Kalan Süre</th>
-          <th class="py-2.5 px-3">Son Hakediş Tarihi</th>
-        </tr>
-      </thead>
-      <tbody id="overviewContractsBody" class="divide-y divide-slate-100">
-        <tr><td colspan="3" class="py-6 text-center text-slate-400">Yükleniyor…</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left border-collapse">
+                    <thead>
+                        <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                            <th class="py-2.5 px-3">İşin Adı</th>
+                            <th class="py-2.5 px-3">Kalan Süre</th>
+                            <th class="py-2.5 px-3">Son Hakediş Tarihi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="overviewContractsBody" class="divide-y divide-slate-100">
+                        <tr><td colspan="3" class="py-6 text-center text-slate-400">Yükleniyor…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
     </section>
 
     <!-- 1. Özet İstatistik Kartları (Sözleşmeli İşler - Sadece Sözleşmeler sekmesinde görünür) -->
@@ -417,6 +416,16 @@
                     class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 shadow-sm transition cursor-pointer">
                     <i class="fa-solid fa-plus"></i>
                     <span>Yeni İş Ekle</span>
+                </button>
+                <button id="btnContractsExportCsv" type="button"
+                    class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition cursor-pointer">
+                    <i class="fa-solid fa-file-excel"></i>
+                    <span>Excel</span>
+                </button>
+                <button id="btnContractsExportPdf" type="button"
+                    class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition cursor-pointer">
+                    <i class="fa-solid fa-file-pdf"></i>
+                    <span>PDF</span>
                 </button>
                 <button id="btnRefreshData" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer">
                     <i class="fa-solid fa-rotate"></i> Yenile
@@ -1355,7 +1364,8 @@ create policy "dev_all_access" on public.sozlesmeli_isler
     }
 
     function exportToCsv() {
-        if (contracts.length === 0) {
+        const rows = getFilteredContracts();
+        if (rows.length === 0) {
             window.KKYAudit.showToast('Dışa aktarılacak kayıt bulunamadı.', 'error');
             return;
         }
@@ -1365,7 +1375,7 @@ create policy "dev_all_access" on public.sozlesmeli_isler
             'Kontrol Teşkilatı', 'Geçici Kabul', 'Kesin Kabul', 'İş Bitirme Belgesi', 'Kesin Teminat'
         ];
         const esc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-        const rows = contracts.map((item, idx) => [
+        const csvRows = rows.map((item, idx) => [
             idx + 1, item.completed ? 'Tamamlandı' : 'Aktif', item.name, item.contractor || '',
             Number(item.contractAmount || 0).toFixed(2).replace('.', ','), item.duration,
             item.contractDate, item.startDate, item.endDate,
@@ -1373,7 +1383,7 @@ create policy "dev_all_access" on public.sozlesmeli_isler
             item.controlOrg, item.tempAccept, item.finalAccept, item.workCert, item.guarantee
         ].map(esc).join(';'));
 
-        const blob = new Blob(['\uFEFF' + [headers.map(esc).join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob(['\uFEFF' + [headers.map(esc).join(';'), ...csvRows].join('\r\n')], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -1383,6 +1393,119 @@ create policy "dev_all_access" on public.sozlesmeli_isler
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
         window.KKYAudit.showToast('Excel / CSV dosyası indirildi.');
+    }
+
+    function exportContractsPdf() {
+        const rows = getFilteredContracts();
+        if (rows.length === 0) {
+            window.KKYAudit.showToast('PDF çıktısı için kayıt bulunamadı.', 'error');
+            return;
+        }
+
+        const nowStr = new Date().toLocaleString('tr-TR');
+        const tabLabel = activeTab === 'archive' ? 'Geçmiş İşler (Tamamlananlar)' : 'Aktif İşler';
+        const totalContractAmt = rows.reduce((acc, item) => acc + (Number(item.contractAmount) || 0), 0);
+        const totalPaidAmt = rows.reduce((acc, item) => acc + getJobTotalPayment(item), 0);
+        const finalPendingCount = rows.filter(c => c.finalAccept !== 'Evet').length;
+
+        const statusPill = (val) => {
+            const cls = val === 'Evet' ? 'pill-ok' : (val === 'Hayır' ? 'pill-bad' : 'pill-warn');
+            return `<span class="pill ${cls}">${escapeHtml(val || '-')}</span>`;
+        };
+
+        const bodyHtml = rows.map((item, idx) => `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td><strong>${escapeHtml(item.name)}</strong><br><span style="color:#64748b;font-size:10px;">${escapeHtml(item.contractor || '-')}</span></td>
+                <td style="text-align:right;white-space:nowrap;">${formatCurrency(Number(item.contractAmount) || 0)}</td>
+                <td style="white-space:nowrap;">${escapeHtml(item.duration || '-')}</td>
+                <td style="white-space:nowrap;">${escapeHtml(item.startDate || '-')} → ${escapeHtml(item.endDate || '-')}</td>
+                <td style="text-align:right;white-space:nowrap;font-weight:700;color:#047857;">${formatCurrency(getJobTotalPayment(item))}</td>
+                <td style="text-align:center;">${statusPill(item.controlOrg)}</td>
+                <td style="text-align:center;">${statusPill(item.tempAccept)}</td>
+                <td style="text-align:center;">${statusPill(item.finalAccept)}</td>
+                <td style="text-align:center;">${statusPill(item.workCert)}</td>
+                <td style="text-align:center;">${statusPill(item.guarantee)}</td>
+            </tr>
+        `).join('');
+
+        const win = window.open('', '_blank', 'width=1200,height=800');
+        if (!win) {
+            window.KKYAudit.showToast('Tarayıcı açılır pencereyi engelledi. PDF için izin verin.', 'error');
+            return;
+        }
+
+        win.document.write(`<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Sözleşmeli İşler Raporu — KKY</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm; }
+  body { font-family: Inter, Arial, sans-serif; color: #0f172a; margin: 0; background: #fff; }
+  .banner { display: flex; justify-content: space-between; align-items: flex-end; padding: 16px 22px; border-radius: 14px; background: linear-gradient(135deg, #312e81, #4f46e5); color: #fff; }
+  .banner h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  .banner p { margin: 4px 0 0; font-size: 12px; opacity: 0.9; }
+  .meta { text-align: right; font-size: 11px; opacity: 0.92; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0; }
+  .card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; background: #f8fafc; }
+  .card .k { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 600; }
+  .card .v { font-size: 17px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+  th { background: #eef2ff; color: #3730a3; text-align: left; padding: 7px 8px; border-bottom: 2px solid #c7d2fe; white-space: nowrap; }
+  td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 700; }
+  .pill-ok { background: #dcfce7; color: #166534; }
+  .pill-warn { background: #fef3c7; color: #92400e; }
+  .pill-bad { background: #fee2e2; color: #991b1b; }
+  .foot { margin-top: 12px; font-size: 10px; color: #64748b; display: flex; justify-content: space-between; }
+  @media print { .no-print { display: none; } }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <div>
+      <h1>Sözleşmeli İşler Durum Raporu</h1>
+      <p>TCDD Taşımacılık A.Ş. · Bilgi Teknolojileri Dairesi Başkanlığı — ${escapeHtml(tabLabel)}</p>
+    </div>
+    <div class="meta">
+      <div>KKY Şube Yönetim Paneli</div>
+      <div>Oluşturulma: ${escapeHtml(nowStr)}</div>
+    </div>
+  </div>
+  <div class="cards">
+    <div class="card"><div class="k">Listelenen İş</div><div class="v">${rows.length}</div></div>
+    <div class="card"><div class="k">Toplam Sözleşme Tutarı</div><div class="v">${formatCurrency(totalContractAmt)}</div></div>
+    <div class="card"><div class="k">Toplam Ödenen Hakediş</div><div class="v" style="color:#047857;">${formatCurrency(totalPaidAmt)}</div></div>
+    <div class="card"><div class="k">Kesin Kabul Bekleyen</div><div class="v" style="color:#b45309;">${finalPendingCount}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align:center;">No</th>
+        <th>İşin Adı / Yüklenici</th>
+        <th style="text-align:right;">Sözleşme Tutarı</th>
+        <th>Süre</th>
+        <th>Başlangıç → Bitiş</th>
+        <th style="text-align:right;">Ödenen Hakediş</th>
+        <th style="text-align:center;">Kontrol Teş.</th>
+        <th style="text-align:center;">Geçici Kabul</th>
+        <th style="text-align:center;">Kesin Kabul</th>
+        <th style="text-align:center;">İş Bitirme</th>
+        <th style="text-align:center;">Kesin Teminat</th>
+      </tr>
+    </thead>
+    <tbody>${bodyHtml}</tbody>
+  </table>
+  <div class="foot">
+    <span>Kurumsal İç Kullanım Raporu</span>
+    <button class="no-print" onclick="window.print()">Yazdır / PDF Kaydet</button>
+  </div>
+  <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+</body>
+</html>`);
+        win.document.close();
     }
 
     function switchTab(tab) {
@@ -1428,6 +1551,8 @@ create policy "dev_all_access" on public.sozlesmeli_isler
     document.getElementById('btnBannerSettings').addEventListener('click', openSettingsModal);
     document.getElementById('btnCloseSettings').addEventListener('click', closeSettingsModal);
     document.getElementById('btnExportCsv').addEventListener('click', exportToCsv);
+    document.getElementById('btnContractsExportCsv')?.addEventListener('click', exportToCsv);
+    document.getElementById('btnContractsExportPdf')?.addEventListener('click', exportContractsPdf);
     document.getElementById('btnAddNew').addEventListener('click', openAddModal);
     document.getElementById('btnCloseModal').addEventListener('click', closeContractModal);
     document.getElementById('btnCancelModal').addEventListener('click', closeContractModal);
@@ -1437,8 +1562,12 @@ create policy "dev_all_access" on public.sozlesmeli_isler
     document.getElementById('btnSignOut').addEventListener('click', () => window.KKYAuth.signOut());
 
     document.addEventListener('click', (e) => {
-        const navEl = e.target.closest('[data-module-tab], [data-dashboard-nav]');
+        const navEl = e.target.closest('[data-module-tab], [data-dashboard-nav], [data-nav-contracts]');
         if (!navEl) return;
+        if (navEl.hasAttribute('data-nav-contracts')) {
+            showContractsView();
+            return;
+        }
         const key = navEl.dataset.moduleTab || navEl.dataset.dashboardNav;
         if (key === 'contracts') {
             showContractsView();
