@@ -815,7 +815,7 @@
           return `
             <div>
               <label for="${id}" class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)}</label>
-              <select id="${id}" name="${f.key}" class="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">${opts}</select>
+              <select id="${id}" name="${f.key}" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">${opts}</select>
             </div>`;
         }
         const extra = f.type === 'number'
