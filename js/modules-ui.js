@@ -73,13 +73,13 @@
     },
     integrations: {
       title: 'Entegrasyonlar',
-      subtitle: 'Kurum içi ve dış servis entegrasyonları',
-      columns: ['Entegrasyon', 'Kaynak → Hedef', 'Kurum', 'Teknik Sorumlu', 'Durum', 'İşlemler'],
+      subtitle: 'Kurum içi ve kurum dışı servis entegrasyonları',
+      columns: ['Entegrasyon', 'Kaynak → Hedef', 'Kapsam', 'Teknik Sorumlu', 'Durum', 'İşlemler'],
       fields: [
         { key: 'name', label: 'Entegrasyon Adı *', type: 'text', required: true },
         { key: 'source_system', label: 'Kaynak Sistem', type: 'text' },
         { key: 'target_system', label: 'Hedef Sistem', type: 'text' },
-        { key: 'institution', label: 'Kurum', type: 'text' },
+        { key: 'scope_type', label: 'Kapsam', type: 'select', options: ['Kurum İçi', 'Kurum Dışı'] },
         { key: 'technical_responsible', label: 'Teknik Sorumlu', type: 'text' },
         { key: 'test_url', label: 'Test URL', type: 'url', placeholder: 'https://test...' },
         { key: 'prod_url', label: 'Canlı URL', type: 'url', placeholder: 'https://...' },
@@ -100,10 +100,15 @@
              </div>`
           : '';
 
+        const scope = getIntegrationScope(r);
+        const scopeCls = scope === 'Kurum İçi'
+          ? 'bg-indigo-50 text-indigo-700'
+          : 'bg-sky-50 text-sky-700';
+
         return [
           `<div>${esc(r.name || '-')}</div>${urlLine}`,
           esc(`${r.source_system || '-'} → ${r.target_system || '-'}`),
-          esc(r.institution || '-'),
+          `<span class="px-2.5 py-1 text-xs font-semibold rounded-full ${scopeCls}">${esc(scope)}</span>`,
           esc(r.technical_responsible || '-'),
           statusBadge(r.status || 'Aktif')
         ];
@@ -162,12 +167,20 @@
 
   let currentModule = null;
   let taskTab = 'active'; // 'active' | 'completed'
+  let integrationTab = 'internal'; // 'internal' | 'external'
   let editingId = null;
   let isSubmitting = false;
   let pendingDelete = null;
 
   function isTaskCompleted(r) {
     return Boolean(r?.completed) || String(r?.status || '').toLocaleLowerCase('tr-TR') === 'tamamlandı';
+  }
+
+  function getIntegrationScope(r) {
+    const raw = String(r?.scope_type || r?.institution || '').trim().toLocaleLowerCase('tr-TR');
+    if (raw.includes('dış') || raw === 'external') return 'Kurum Dışı';
+    if (raw.includes('i̇ç') || raw.includes('iç') || raw === 'internal') return 'Kurum İçi';
+    return 'Kurum İçi';
   }
 
   function esc(v) {
@@ -224,6 +237,11 @@
         const done = isTaskCompleted(r);
         if (taskTab === 'completed' && !done) return false;
         if (taskTab === 'active' && done) return false;
+      }
+      if (mod === 'integrations') {
+        const scope = getIntegrationScope(r);
+        if (integrationTab === 'external' && scope !== 'Kurum Dışı') return false;
+        if (integrationTab === 'internal' && scope !== 'Kurum İçi') return false;
       }
       if (!q) return true;
       return JSON.stringify(r).toLocaleLowerCase('tr-TR').includes(q);
@@ -319,6 +337,55 @@
     bar.classList.remove('hidden');
   }
 
+  function ensureIntegrationTabsBar() {
+    const ws = document.getElementById('moduleWorkspace');
+    if (!ws) return;
+    let bar = document.getElementById('kkyIntegrationTabsBar');
+
+    if (currentModule !== 'integrations') {
+      bar?.classList.add('hidden');
+      return;
+    }
+
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'kkyIntegrationTabsBar';
+      bar.className = 'px-5 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2';
+      bar.innerHTML = `
+        <button type="button" data-integration-tab="internal"
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer">
+          <span>Kurum İçi</span>
+          <span id="kkyIntegrationInternalCount" class="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">0</span>
+        </button>
+        <button type="button" data-integration-tab="external"
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer">
+          <span>Kurum Dışı</span>
+          <span id="kkyIntegrationExternalCount" class="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700">0</span>
+        </button>
+      `;
+      const header = ws.firstElementChild;
+      header?.insertAdjacentElement('afterend', bar);
+    }
+
+    const allIntegrations = getRows('integrations');
+    const internalCount = allIntegrations.filter((r) => getIntegrationScope(r) === 'Kurum İçi').length;
+    const externalCount = allIntegrations.length - internalCount;
+
+    const internalBadge = document.getElementById('kkyIntegrationInternalCount');
+    const externalBadge = document.getElementById('kkyIntegrationExternalCount');
+    if (internalBadge) internalBadge.textContent = String(internalCount);
+    if (externalBadge) externalBadge.textContent = String(externalCount);
+
+    bar.querySelectorAll('[data-integration-tab]').forEach((btn) => {
+      const isSelected = btn.dataset.integrationTab === integrationTab;
+      btn.className = isSelected
+        ? 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white border border-indigo-600 cursor-pointer'
+        : 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer';
+    });
+
+    bar.classList.remove('hidden');
+  }
+
   function exportModuleCsv(mod) {
     const schema = SCHEMAS[mod];
     if (!schema) return;
@@ -336,7 +403,9 @@
       ...rows.map((r) =>
         schema.fields
           .map((f) => {
-            const val = f.key === 'completed' ? (isTaskCompleted(r) ? 'Evet' : 'Hayır') : r[f.key];
+            if (f.key === 'completed') return csvEsc(isTaskCompleted(r) ? 'Evet' : 'Hayır');
+            if (f.key === 'scope_type') return csvEsc(getIntegrationScope(r));
+            const val = r[f.key];
             if (f.type === 'date') return csvEsc(formatDate(val));
             if (f.type === 'datetime-local') return csvEsc(formatDateTime(val));
             return csvEsc(val ?? '');
@@ -383,6 +452,10 @@
             if (f.key === 'completed') {
               const done = isTaskCompleted(r);
               return `<td><span class="pill ${done ? 'pill-ok' : 'pill-warn'}">${done ? 'Evet' : 'Hayır'}</span></td>`;
+            }
+            if (f.key === 'scope_type') {
+              const scope = getIntegrationScope(r);
+              return `<td><span class="pill ${scope === 'Kurum İçi' ? 'pill-ok' : 'pill-warn'}">${esc(scope)}</span></td>`;
             }
             const v = r[f.key];
             if (f.key === 'status') {
@@ -497,6 +570,10 @@
         ? '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">Evet</span>'
         : '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700">Hayır</span>';
     }
+    if (field.key === 'scope_type') {
+      const scope = getIntegrationScope(record);
+      return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full ${scope === 'Kurum İçi' ? 'bg-indigo-50 text-indigo-700' : 'bg-sky-50 text-sky-700'}">${esc(scope)}</span>`;
+    }
     const val = record?.[field.key];
     if (val == null || String(val).trim() === '') return '<span class="text-slate-400">-</span>';
     if (field.key === 'status') return statusBadge(val);
@@ -609,6 +686,7 @@
     if (!currentModule) return;
     ensureExportButtons();
     ensureTaskTabsBar();
+    ensureIntegrationTabsBar();
 
     const schema = SCHEMAS[currentModule];
     const head = document.getElementById('moduleTableHead');
@@ -652,6 +730,7 @@
   function showOverview() {
     currentModule = null;
     ensureTaskTabsBar();
+    ensureIntegrationTabsBar();
     document.getElementById('moduleWorkspace')?.classList.add('hidden');
     document.getElementById('contractsStatsSection')?.classList.add('hidden');
     document.getElementById('contractsTableSection')?.classList.add('hidden');
@@ -669,6 +748,7 @@
     if (!SCHEMAS[mod]) return;
     currentModule = mod;
     if (mod === 'tasks') taskTab = 'active';
+    if (mod === 'integrations') integrationTab = 'internal';
     const schema = SCHEMAS[mod];
 
     document.getElementById('kkyOverviewSection')?.classList.add('hidden');
@@ -682,6 +762,7 @@
 
     ensureExportButtons();
     ensureTaskTabsBar();
+    ensureIntegrationTabsBar();
     syncTabStyles(mod);
     renderTable();
   }
@@ -706,9 +787,11 @@
         }
 
         const rawVal = record ? record[f.key] : '';
-        const val = f.type === 'datetime-local'
-          ? toDatetimeLocal(rawVal)
-          : (rawVal ?? (f.key === 'active_env' ? 'test' : ''));
+        const val = f.key === 'scope_type'
+          ? (record ? getIntegrationScope(record) : (integrationTab === 'external' ? 'Kurum Dışı' : 'Kurum İçi'))
+          : (f.type === 'datetime-local'
+            ? toDatetimeLocal(rawVal)
+            : (rawVal ?? (f.key === 'active_env' ? 'test' : '')));
 
         if (f.type === 'textarea') {
           return `
@@ -794,6 +877,7 @@
       payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
     }
     if (currentModule === 'integrations') {
+      payload.scope_type = payload.scope_type === 'Kurum Dışı' ? 'Kurum Dışı' : 'Kurum İçi';
       payload.test_url = payload.test_url || null;
       payload.prod_url = payload.prod_url || null;
       payload.active_env = payload.active_env === 'prod' ? 'prod' : 'test';
@@ -850,6 +934,13 @@
     const taskTabBtn = e.target.closest('[data-task-tab]');
     if (taskTabBtn) {
       taskTab = taskTabBtn.dataset.taskTab === 'completed' ? 'completed' : 'active';
+      renderTable();
+      return;
+    }
+
+    const integrationTabBtn = e.target.closest('[data-integration-tab]');
+    if (integrationTabBtn) {
+      integrationTab = integrationTabBtn.dataset.integrationTab === 'external' ? 'external' : 'internal';
       renderTable();
       return;
     }
@@ -983,6 +1074,3 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-```[cite: 7]
-
-`js/modules.js` tarafında `tasks` için alan filtrelemesi varsa `completed` anahtarını da eklemeyi unutma; yoksa sayfayı yenileyince tekrar aktif listede görünebilir.
