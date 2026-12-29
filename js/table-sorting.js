@@ -23,7 +23,7 @@
         '[data-module="personel"] table'
       ].join(', '),
       id: 'personnel',
-      keepFirstOrder: false
+      keepFirstOrder: true
     },
     {
       selector: [
