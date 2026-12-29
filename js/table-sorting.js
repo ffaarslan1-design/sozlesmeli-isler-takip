@@ -11,31 +11,6 @@
       ].join(', '),
       id: 'contracts',
       keepFirstOrder: true
-    },
-    {
-      selector: [
-        '#moduleWorkspace table',
-        '#personnelTableSection table',
-        '#personelTableSection table',
-        '[id*="personnel"] table',
-        '[id*="personel"] table',
-        '[data-module="personnel"] table',
-        '[data-module="personel"] table'
-      ].join(', '),
-      id: 'module-workspace',
-      keepFirstOrder: true
-    },
-    {
-      selector: [
-        '#integrationsTableSection table',
-        '#entegrasyonlarTableSection table',
-        '[id*="integrat"] table',
-        '[id*="entegrasyon"] table',
-        '[data-module="integrations"] table',
-        '[data-module="entegrasyonlar"] table'
-      ].join(', '),
-      id: 'integrations',
-      keepFirstOrder: true
     }
   ];
 
@@ -57,14 +32,6 @@
         }
       }, 80);
     }
-  }
-
-  function getActiveModuleKey(table, cfg, globalIdx) {
-    if (cfg.id === 'module-workspace') {
-      const title = (document.getElementById('moduleWorkspaceTitle')?.textContent || '').trim();
-      return `ws:${title || globalIdx}`;
-    }
-    return table.id || `${cfg.id}-${globalIdx}`;
   }
 
   function parseNum(text) {
@@ -143,7 +110,7 @@
     });
   }
 
-  function applySort(table, cfg, tableKey, colIdx, dir, shouldRefreshOverview) {
+  function applySort(table, cfg, tableKey, colIdx, dir) {
     const tbody = table.tBodies[0];
     if (!tbody) return;
     const rows = [...tbody.rows];
@@ -164,16 +131,14 @@
       updateIndicators(table, colIdx, dir);
     });
 
-    if (shouldRefreshOverview && cfg.id === 'contracts') {
-      window.KKYOverviewContracts?.refresh?.();
-    }
+    window.KKYOverviewContracts?.refresh?.();
   }
 
   function onHeaderClick(table, cfg, tableKey, colIdx) {
     const prev = state.get(tableKey) || { col: -1, dir: 'desc' };
     const dir = prev.col === colIdx && prev.dir === 'asc' ? 'desc' : 'asc';
     state.set(tableKey, { col: colIdx, dir });
-    applySort(table, cfg, tableKey, colIdx, dir, true);
+    applySort(table, cfg, tableKey, colIdx, dir);
   }
 
   function enhanceTable(table, cfg, globalIdx) {
@@ -182,7 +147,7 @@
     const headerRow = thead.rows[thead.rows.length - 1];
     if (!headerRow) return;
 
-    const tableKey = getActiveModuleKey(table, cfg, globalIdx);
+    const tableKey = table.id || `${cfg.id}-${globalIdx}`;
     const saved = state.get(tableKey);
 
     withObserverPaused(() => {
