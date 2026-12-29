@@ -81,16 +81,33 @@
         { key: 'target_system', label: 'Hedef Sistem', type: 'text' },
         { key: 'institution', label: 'Kurum', type: 'text' },
         { key: 'technical_responsible', label: 'Teknik Sorumlu', type: 'text' },
+        { key: 'test_url', label: 'Test URL', type: 'url', placeholder: 'https://test...' },
+        { key: 'prod_url', label: 'Canlı URL', type: 'url', placeholder: 'https://...' },
+        { key: 'active_env', label: 'Aktif Ortam', type: 'select', options: ['test', 'prod'] },
         { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'Testte', 'Sorunlu', 'Pasif'] },
         { key: 'description', label: 'Açıklama', type: 'textarea' }
       ],
-      rowCells: (r) => [
-        esc(r.name || '-'),
-        esc(`${r.source_system || '-'} → ${r.target_system || '-'}`),
-        esc(r.institution || '-'),
-        esc(r.technical_responsible || '-'),
-        statusBadge(r.status || 'Aktif')
-      ]
+      rowCells: (r) => {
+        const env = r.active_env === 'prod' ? 'prod' : 'test';
+        const activeUrl = env === 'prod' ? r.prod_url : r.test_url;
+        const badgeCls = env === 'prod'
+          ? 'bg-emerald-50 text-emerald-700'
+          : 'bg-amber-50 text-amber-700';
+        const urlLine = activeUrl
+          ? `<div class="mt-1 flex items-center gap-1.5 text-[11px] font-normal text-slate-500">
+               <span class="px-1.5 py-0.5 rounded font-semibold ${badgeCls}">${env === 'prod' ? 'CANLI' : 'TEST'}</span>
+               <span class="truncate max-w-[220px]" title="${esc(activeUrl)}">${esc(shortText(activeUrl, 34))}</span>
+             </div>`
+          : '';
+
+        return [
+          `<div>${esc(r.name || '-')}</div>${urlLine}`,
+          esc(`${r.source_system || '-'} → ${r.target_system || '-'}`),
+          esc(r.institution || '-'),
+          esc(r.technical_responsible || '-'),
+          statusBadge(r.status || 'Aktif')
+        ];
+      }
     },
     tasks: {
       title: 'Görevler',
@@ -278,7 +295,9 @@
     container.innerHTML = schema.fields
       .map((f) => {
         const rawVal = record ? record[f.key] : '';
-        const val = f.type === 'datetime-local' ? toDatetimeLocal(rawVal) : rawVal ?? '';
+        const val = f.type === 'datetime-local'
+          ? toDatetimeLocal(rawVal)
+          : (rawVal ?? (f.key === 'active_env' ? 'test' : ''));
         const req = f.required ? 'required' : '';
         const id = `mod_f_${f.key}`;
 
@@ -300,7 +319,9 @@
               <select id="${id}" name="${f.key}" class="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">${opts}</select>
             </div>`;
         }
-        const extra = f.type === 'number' ? `min="${f.min ?? 0}" max="${f.max ?? 100}"` : '';
+        const extra = f.type === 'number'
+          ? `min="${f.min ?? 0}" max="${f.max ?? 100}"`
+          : (f.placeholder ? `placeholder="${esc(f.placeholder)}"` : '');
         return `
           <div>
             <label for="${id}" class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)}</label>
@@ -349,6 +370,17 @@
     if (currentModule === 'personnel') {
       payload.module = payload.module || null;
       payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
+    }
+    if (currentModule === 'integrations') {
+      payload.test_url = payload.test_url || null;
+      payload.prod_url = payload.prod_url || null;
+      payload.active_env = payload.active_env === 'prod' ? 'prod' : 'test';
+
+      for (const key of ['test_url', 'prod_url']) {
+        if (payload[key] && !/^https?:\/\//i.test(payload[key])) {
+          throw new Error(`${key === 'test_url' ? 'Test URL' : 'Canlı URL'} http:// veya https:// ile başlamalıdır.`);
+        }
+      }
     }
     return payload;
   }
@@ -416,13 +448,13 @@
     if (!currentModule || isSubmitting) return;
 
     const schema = SCHEMAS[currentModule];
-    const payload = readPayload(schema);
     const submitBtn = e.currentTarget.querySelector('[type="submit"]');
 
     isSubmitting = true;
     if (submitBtn) submitBtn.disabled = true;
 
     try {
+      const payload = readPayload(schema);
       const res = currentModule === 'personnel'
         ? (editingId
             ? await window.KKYPersonnel?.update?.(editingId, payload)
@@ -462,3 +494,8 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
+```[cite: 3]
+
+**Ek bir ufak düzeltme:** `submit` olayında `readPayload(schema)` artık `try` bloğunun içine alındı; böylece URL hatası çıkarsa `submitBtn.disabled` durumu `finally` içinde güvenle sıfırlanır[cite: 3].
+
+Bunu yerine koyduktan sonra bir test kaydı açıp kaydetmeyi dene; eğer `modules.js` veya `db.js` tarafında alanları filtreleyen/yok sayan bir yer varsa oraya geçeriz.
