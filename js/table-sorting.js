@@ -22,7 +22,7 @@
         '[data-module="personnel"] table',
         '[data-module="personel"] table'
       ].join(', '),
-      id: 'personnel',
+      id: 'module-workspace',
       keepFirstOrder: true
     },
     {
@@ -35,11 +35,21 @@
         '[data-module="entegrasyonlar"] table'
       ].join(', '),
       id: 'integrations',
-      keepFirstOrder: false
+      keepFirstOrder: true
     }
   ];
 
   const state = new Map();
+  let isSorting = false;
+  let scanTimer = null;
+
+  function getActiveModuleKey(table, cfg, globalIdx) {
+    if (cfg.id === 'module-workspace') {
+      const title = (document.getElementById('moduleWorkspaceTitle')?.textContent || '').trim();
+      return `ws:${title || globalIdx}`;
+    }
+    return table.id || `${cfg.id}-${globalIdx}`;
+  }
 
   function parseNum(text) {
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
@@ -68,6 +78,7 @@
     const attr = td.getAttribute('data-sort') || td.dataset?.sort;
     if (attr != null && attr !== '') return attr;
     const inp = td.querySelector('input, select');
+    if (inp && inp.type === 'checkbox') return inp.checked ? '1' : '0';
     if (inp && inp.value != null && inp.value !== '') return String(inp.value);
     return (td.textContent || '').replace(/\s+/g, ' ').trim();
   }
@@ -103,6 +114,17 @@
     });
   }
 
+  function renumberRows(table, cfg) {
+    if (!cfg.keepFirstOrder) return;
+    const tbody = table.tBodies[0];
+    if (!tbody) return;
+    [...tbody.rows].forEach((tr, i) => {
+      if (tr.cells[0] && /^\d+$/.test(tr.cells[0].textContent.trim())) {
+        tr.cells[0].textContent = String(i + 1);
+      }
+    });
+  }
+
   function sortTable(table, cfg, tableKey, colIdx) {
     const tbody = table.tBodies[0];
     if (!tbody) return;
@@ -122,8 +144,16 @@
       }
       frag.appendChild(tr);
     });
-    tbody.appendChild(frag);
-    updateIndicators(table, colIdx, dir);
+
+    isSorting = true;
+    try {
+      tbody.appendChild(frag);
+      updateIndicators(table, colIdx, dir);
+    } finally {
+      setTimeout(() => {
+        isSorting = false;
+      }, 60);
+    }
 
     if (cfg.id === 'contracts') {
       window.KKYOverviewContracts?.refresh?.();
@@ -135,14 +165,22 @@
     if (!thead) return;
     const headerRow = thead.rows[thead.rows.length - 1];
     if (!headerRow) return;
-    if (thead.dataset.kkySortReady === '1' && headerRow.querySelector('.kky-sort-ind')) return;
+
+    const tableKey = getActiveModuleKey(table, cfg, globalIdx);
+    const saved = state.get(tableKey);
+
+    if (thead.dataset.kkySortReady === '1' && headerRow.querySelector('.kky-sort-ind')) {
+      if (saved && saved.col >= 0) {
+        updateIndicators(table, saved.col, saved.dir);
+      }
+      return;
+    }
 
     thead.dataset.kkySortReady = '1';
-    const tableKey = table.id || `${cfg.id}-${globalIdx}`;
 
     [...headerRow.cells].forEach((th, idx) => {
       const label = (th.textContent || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
-      if (!label || /işlem|aksiyon|detay|sil|düzenle/.test(label)) return;
+      if (!label || label === '#' || /işlem|aksiyon|detay|sil|düzenle/.test(label)) return;
 
       th.dataset.sortCol = String(idx);
       th.style.cursor = 'pointer';
@@ -162,9 +200,12 @@
         th.addEventListener('click', () => sortTable(table, cfg, tableKey, idx));
       }
     });
+
+    renumberRows(table, cfg);
   }
 
   function scan() {
+    if (isSorting) return;
     const allTables = [...document.querySelectorAll('table')];
     TABLE_CONFIGS.forEach((cfg) => {
       document.querySelectorAll(cfg.selector).forEach((table) => {
@@ -173,9 +214,26 @@
     });
   }
 
+  function scheduleScan() {
+    if (isSorting) return;
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, 120);
+  }
+
   document.addEventListener('DOMContentLoaded', scan);
-  new MutationObserver(scan).observe(document.body || document.documentElement, { childList: true, subtree: true });
+  new MutationObserver((mutations) => {
+    if (isSorting) return;
+    const onlySortInd = mutations.every((m) =>
+      [...m.addedNodes, ...m.removedNodes].every(
+        (n) => n.nodeType === 1 && n.classList?.contains('kky-sort-ind')
+      )
+    );
+    if (!onlySortInd) scheduleScan();
+  }).observe(document.body || document.documentElement, { childList: true, subtree: true });
   setTimeout(scan, 400);
 
   window.KKYTableSorting = Object.freeze({ refresh: scan });
 })();
+```[cite: 3]
+
+Kaydedip **Ctrl + Shift + R** ile yeniledikten sonra **Uygulamalar** sekmesinde bir başlığa tıklayıp sıranın geri dönmediğini kontrol edebilirsin.
