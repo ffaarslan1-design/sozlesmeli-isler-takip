@@ -182,14 +182,6 @@
     return isNaN(d.getTime()) ? String(val) : d.toLocaleString('tr-TR');
   }
 
-  function toDatetimeLocal(val) {
-    if (!val) return '';
-    const d = new Date(val);
-    if (isNaN(d.getTime())) return '';
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-
   function statusBadge(status) {
     const s = String(status || '').toLocaleLowerCase('tr-TR');
     let cls = 'bg-indigo-50 text-indigo-700';
@@ -210,6 +202,14 @@
     return window.KKYModules?.getItems?.(mod) || [];
   }
 
+  function getFilteredRows(mod) {
+    const q = (document.getElementById('moduleSearchInput')?.value || '').trim().toLocaleLowerCase('tr-TR');
+    return getRows(mod).filter((r) => {
+      if (!q) return true;
+      return JSON.stringify(r).toLocaleLowerCase('tr-TR').includes(q);
+    });
+  }
+
   function syncTabStyles(activeKey) {
     document.querySelectorAll('[data-module-tab]').forEach((btn) => {
       const active = btn.dataset.moduleTab === activeKey;
@@ -221,13 +221,174 @@
 
   function notifyError(msg) {
     console.error('[KKYModulesUI]', msg);
-    if (typeof window.showToast === 'function') window.showToast(msg, 'error');
-    else if (typeof window.KKYToast?.error === 'function') window.KKYToast.error(msg);
+    if (typeof window.KKYAudit?.showToast === 'function') window.KKYAudit.showToast(msg, 'error');
+    else if (typeof window.showToast === 'function') window.showToast(msg, 'error');
   }
 
   function notifyInfo(msg) {
-    if (typeof window.showToast === 'function') window.showToast(msg, 'success');
-    else if (typeof window.KKYToast?.success === 'function') window.KKYToast.success(msg);
+    if (typeof window.KKYAudit?.showToast === 'function') window.KKYAudit.showToast(msg, 'success');
+    else if (typeof window.showToast === 'function') window.showToast(msg, 'success');
+  }
+
+  function ensureExportButtons() {
+    const addBtn = document.getElementById('btnModuleAdd');
+    if (!addBtn || !addBtn.parentElement) return;
+    if (document.getElementById('btnModuleExportCsv') && document.getElementById('btnModuleExportPdf')) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'flex items-center gap-2 mr-1';
+    wrap.innerHTML = `
+      <button id="btnModuleExportCsv" type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 cursor-pointer">
+        <i class="fa-solid fa-file-excel"></i><span>Excel</span>
+      </button>
+      <button id="btnModuleExportPdf" type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 cursor-pointer">
+        <i class="fa-solid fa-file-pdf"></i><span>PDF</span>
+      </button>
+    `;
+    addBtn.parentElement.insertBefore(wrap, addBtn);
+  }
+
+  function exportModuleCsv(mod) {
+    const schema = SCHEMAS[mod];
+    if (!schema) return;
+    const rows = getFilteredRows(mod);
+    if (!rows.length) {
+      notifyError('Dışa aktarılacak kayıt bulunamadı.');
+      return;
+    }
+
+    const headers = schema.fields.map((f) => f.label.replace(/\s*\*$/, ''));
+    const csvEsc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+
+    const lines = [
+      headers.map(csvEsc).join(';'),
+      ...rows.map((r) =>
+        schema.fields
+          .map((f) => {
+            const val = r[f.key];
+            if (f.type === 'date') return csvEsc(formatDate(val));
+            if (f.type === 'datetime-local') return csvEsc(formatDateTime(val));
+            return csvEsc(val ?? '');
+          })
+          .join(';')
+      )
+    ];
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${mod}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notifyInfo(`${schema.title} Excel/CSV çıktısı indirildi.`);
+  }
+
+  function exportModulePdf(mod) {
+    const schema = SCHEMAS[mod];
+    if (!schema) return;
+    const rows = getFilteredRows(mod);
+    if (!rows.length) {
+      notifyError('PDF çıktısı için kayıt bulunamadı.');
+      return;
+    }
+
+    const nowStr = new Date().toLocaleString('tr-TR');
+    const totalCount = rows.length;
+    const activeCount = rows.filter((r) => String(r.status || '').toLocaleLowerCase('tr-TR') === 'aktif').length;
+    const issueCount = rows.filter((r) => {
+      const s = String(r.status || '').toLocaleLowerCase('tr-TR');
+      return s.includes('sorun') || s.includes('pasif') || s.includes('bekle');
+    }).length;
+
+    const exportFields = schema.fields.filter((f) => f.key !== 'description' && f.key !== 'agenda' && f.key !== 'decisions');
+    const headHtml = exportFields.map((f) => `<th>${esc(f.label.replace(/\s*\*$/, ''))}</th>`).join('');
+    const bodyHtml = rows
+      .map((r) => {
+        const tds = exportFields
+          .map((f) => {
+            const v = r[f.key];
+            if (f.key === 'status') {
+              const s = String(v || '').toLocaleLowerCase('tr-TR');
+              const cls = s === 'aktif' || s.includes('tamam') ? 'pill-ok' : (s.includes('sorun') || s.includes('pasif') ? 'pill-bad' : 'pill-warn');
+              return `<td><span class="pill ${cls}">${esc(v || '-')}</span></td>`;
+            }
+            if (f.type === 'date') return `<td>${esc(formatDate(v))}</td>`;
+            if (f.type === 'datetime-local') return `<td>${esc(formatDateTime(v))}</td>`;
+            if (f.type === 'number') return `<td>${Number(v) || 0}%</td>`;
+            return `<td>${esc(v ?? '-')}</td>`;
+          })
+          .join('');
+        return `<tr>${tds}</tr>`;
+      })
+      .join('');
+
+    const win = window.open('', '_blank', 'width=1100,height=780');
+    if (!win) {
+      notifyError('Tarayıcı açılır pencereyi engelledi. PDF için izin verin.');
+      return;
+    }
+
+    win.document.write(`<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>${esc(schema.title)} Raporu — KKY</title>
+<style>
+  @page { size: A4 landscape; margin: 14mm; }
+  body { font-family: Inter, Arial, sans-serif; color: #0f172a; margin: 0; background: #fff; }
+  .banner { display: flex; justify-content: space-between; align-items: flex-end; padding: 18px 22px; border-radius: 14px; background: linear-gradient(135deg, #312e81, #4f46e5); color: #fff; }
+  .banner h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  .banner p { margin: 4px 0 0; font-size: 12px; opacity: 0.9; }
+  .meta { text-align: right; font-size: 11px; opacity: 0.92; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+  .card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; background: #f8fafc; }
+  .card .k { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600; }
+  .card .v { font-size: 20px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th { background: #eef2ff; color: #3730a3; text-align: left; padding: 8px 10px; border-bottom: 2px solid #c7d2fe; }
+  td { padding: 7px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; word-break: break-word; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+  .pill-ok { background: #dcfce7; color: #166534; }
+  .pill-warn { background: #fef3c7; color: #92400e; }
+  .pill-bad { background: #fee2e2; color: #991b1b; }
+  .foot { margin-top: 12px; font-size: 10px; color: #64748b; display: flex; justify-content: space-between; }
+  @media print { .no-print { display: none; } }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <div>
+      <h1>${esc(schema.title)} Raporu</h1>
+      <p>TCDD Taşımacılık A.Ş. · Bilgi Teknolojileri Dairesi Başkanlığı — ${esc(schema.subtitle)}</p>
+    </div>
+    <div class="meta">
+      <div>KKY Şube Yönetim Paneli</div>
+      <div>Oluşturulma: ${esc(nowStr)}</div>
+    </div>
+  </div>
+  <div class="cards">
+    <div class="card"><div class="k">Toplam Kayıt</div><div class="v">${totalCount}</div></div>
+    <div class="card"><div class="k">Aktif Kayıt</div><div class="v">${activeCount}</div></div>
+    <div class="card"><div class="k">Dikkat / Bekleyen</div><div class="v">${issueCount}</div></div>
+  </div>
+  <table>
+    <thead><tr>${headHtml}</tr></thead>
+    <tbody>${bodyHtml}</tbody>
+  </table>
+  <div class="foot">
+    <span>Kurumsal İç Kullanım Raporu</span>
+    <button class="no-print" onclick="window.print()">Yazdır / PDF Kaydet</button>
+  </div>
+  <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+</body>
+</html>`);
+    win.document.close();
   }
 
   function ensureDetailModal() {
@@ -259,12 +420,8 @@
 
   function formatDetailValue(field, record) {
     const val = record?.[field.key];
-    if (val == null || String(val).trim() === '') {
-      return '<span class="text-slate-400">-</span>';
-    }
-    if (field.key === 'status') {
-      return statusBadge(val);
-    }
+    if (val == null || String(val).trim() === '') return '<span class="text-slate-400">-</span>';
+    if (field.key === 'status') return statusBadge(val);
     if (field.key === 'active_env') {
       const isProd = val === 'prod';
       return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full ${isProd ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${isProd ? 'CANLI (prod)' : 'TEST (test)'}</span>`;
@@ -293,8 +450,7 @@
     document.getElementById('kkyDetailModuleLabel').textContent = schema.title;
     document.getElementById('kkyDetailTitle').textContent = getRecordLabel(mod, record);
 
-    const body = document.getElementById('kkyDetailBody');
-    body.innerHTML = `
+    document.getElementById('kkyDetailBody').innerHTML = `
       <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         ${schema.fields
           .map((f) => {
@@ -357,9 +513,8 @@
   function openDeleteConfirm(mod, record) {
     pendingDelete = { mod, id: record.id };
     const modal = ensureConfirmModal();
-    const label = getRecordLabel(mod, record);
     document.getElementById('kkyConfirmMessage').innerHTML =
-      `<strong>${esc(label)}</strong> kaydını silmek istediğinize emin misiniz?`;
+      `<strong>${esc(getRecordLabel(mod, record))}</strong> kaydını silmek istediğinize emin misiniz?`;
     modal.classList.remove('hidden');
     modal.classList.add('flex');
   }
@@ -374,10 +529,11 @@
 
   function renderTable() {
     if (!currentModule) return;
+    ensureExportButtons();
+
     const schema = SCHEMAS[currentModule];
     const head = document.getElementById('moduleTableHead');
     const body = document.getElementById('moduleTableBody');
-    const q = (document.getElementById('moduleSearchInput')?.value || '').trim().toLocaleLowerCase('tr-TR');
     const canWrite = window.KKYAuth?.canWrite?.() ?? false;
     const canDelete = window.KKYAuth?.canDelete?.() ?? false;
 
@@ -387,11 +543,7 @@
         .join('');
     }
 
-    const rows = getRows(currentModule).filter((r) => {
-      if (!q) return true;
-      return JSON.stringify(r).toLocaleLowerCase('tr-TR').includes(q);
-    });
-
+    const rows = getFilteredRows(currentModule);
     if (!body) return;
     if (rows.length === 0) {
       body.innerHTML = `<tr><td colspan="${schema.columns.length}" class="py-10 text-center text-slate-400">Kayıt bulunamadı.</td></tr>`;
@@ -447,6 +599,7 @@
     document.getElementById('moduleWorkspaceTitle').textContent = schema.title;
     document.getElementById('moduleWorkspaceSubtitle').textContent = schema.subtitle;
 
+    ensureExportButtons();
     syncTabStyles(mod);
     renderTable();
   }
@@ -495,14 +648,20 @@
       .join('');
   }
 
+  function toDatetimeLocal(val) {
+    if (!val) return '';
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   function openModal(record = null) {
     const schema = SCHEMAS[currentModule];
     if (!schema) return;
     editingId = record?.id ?? null;
-
     document.getElementById('moduleModalTitle').textContent =
       editingId ? `${schema.title} — Düzenle` : `${schema.title} — Yeni Kayıt`;
-
     buildFormFields(schema, record);
     const modal = document.getElementById('moduleModal');
     modal?.classList.remove('hidden');
@@ -522,13 +681,9 @@
       const el = document.getElementById(`mod_f_${f.key}`);
       if (!el) return;
       const val = el.value;
-      if (f.type === 'number') {
-        payload[f.key] = val === '' ? 0 : parseInt(val, 10);
-      } else if (f.type === 'date' || f.type === 'datetime-local') {
-        payload[f.key] = val ? (f.type === 'datetime-local' ? new Date(val).toISOString() : val) : null;
-      } else {
-        payload[f.key] = String(val).trim();
-      }
+      if (f.type === 'number') payload[f.key] = val === '' ? 0 : parseInt(val, 10);
+      else if (f.type === 'date' || f.type === 'datetime-local') payload[f.key] = val ? (f.type === 'datetime-local' ? new Date(val).toISOString() : val) : null;
+      else payload[f.key] = String(val).trim();
     });
     if (currentModule === 'personnel') {
       payload.module = payload.module || null;
@@ -538,7 +693,6 @@
       payload.test_url = payload.test_url || null;
       payload.prod_url = payload.prod_url || null;
       payload.active_env = payload.active_env === 'prod' ? 'prod' : 'test';
-
       for (const key of ['test_url', 'prod_url']) {
         if (payload[key] && !isSafeUrl(payload[key])) {
           throw new Error(`${key === 'test_url' ? 'Test URL' : 'Canlı URL'} http:// veya https:// ile başlamalıdır.`);
@@ -550,17 +704,21 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (pendingDelete) {
-      closeDeleteConfirm();
-      return;
-    }
+    if (pendingDelete) { closeDeleteConfirm(); return; }
     const detailModal = document.getElementById('kkyDetailModal');
-    if (detailModal && !detailModal.classList.contains('hidden')) {
-      closeDetailModal();
-    }
+    if (detailModal && !detailModal.classList.contains('hidden')) closeDetailModal();
   });
 
   document.addEventListener('click', async (e) => {
+    if (e.target.closest('#btnModuleExportCsv')) {
+      if (currentModule) exportModuleCsv(currentModule);
+      return;
+    }
+    if (e.target.closest('#btnModuleExportPdf')) {
+      if (currentModule) exportModulePdf(currentModule);
+      return;
+    }
+
     const tabBtn = e.target.closest('[data-module-tab]');
     if (tabBtn) {
       const mod = tabBtn.dataset.moduleTab;
@@ -577,26 +735,14 @@
       return;
     }
 
-    if (e.target.closest('#btnModuleAdd')) {
-      openModal(null);
-      return;
-    }
-
-    if (e.target.closest('#btnCloseModuleModal, #btnCancelModuleModal')) {
-      closeModal();
-      return;
-    }
-
-    if (e.target.closest('[data-detail-close]') || e.target.id === 'kkyDetailModal') {
-      closeDetailModal();
-      return;
-    }
+    if (e.target.closest('#btnModuleAdd')) { openModal(null); return; }
+    if (e.target.closest('#btnCloseModuleModal, #btnCancelModuleModal')) { closeModal(); return; }
+    if (e.target.closest('[data-detail-close]') || e.target.id === 'kkyDetailModal') { closeDetailModal(); return; }
 
     const copyBtn = e.target.closest('[data-copy-url]');
     if (copyBtn) {
-      const url = copyBtn.dataset.copyUrl || '';
       try {
-        await navigator.clipboard?.writeText(url);
+        await navigator.clipboard?.writeText(copyBtn.dataset.copyUrl || '');
         notifyInfo('URL panoya kopyalandı.');
       } catch {
         notifyError('URL kopyalanamadı.');
@@ -610,10 +756,7 @@
       const id = detailEditBtn.dataset.detailEditId;
       const row = getRows(mod).find((r) => String(r.id) === String(id));
       closeDetailModal();
-      if (row) {
-        currentModule = mod;
-        openModal(row);
-      }
+      if (row) { currentModule = mod; openModal(row); }
       return;
     }
 
@@ -638,25 +781,18 @@
       return;
     }
 
-    if (e.target.closest('#kkyConfirmNoBtn') || e.target.id === 'kkyConfirmModal') {
-      closeDeleteConfirm();
-      return;
-    }
+    if (e.target.closest('#kkyConfirmNoBtn') || e.target.id === 'kkyConfirmModal') { closeDeleteConfirm(); return; }
 
     if (e.target.closest('#kkyConfirmYesBtn')) {
       if (!pendingDelete) return;
       const { mod, id } = pendingDelete;
       const yesBtn = e.target.closest('#kkyConfirmYesBtn');
       if (yesBtn) yesBtn.disabled = true;
-
       try {
         const res = mod === 'personnel'
           ? await window.KKYPersonnel?.remove?.(id)
           : await window.KKYModules?.removeItem?.(mod, id);
-        if (res?.ok === false) {
-          notifyError(res.error || 'Kayıt silinemedi.');
-          return;
-        }
+        if (res?.ok === false) { notifyError(res.error || 'Kayıt silinemedi.'); return; }
         closeDeleteConfirm();
         renderTable();
       } catch (err) {
@@ -670,28 +806,17 @@
   document.getElementById('moduleForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentModule || isSubmitting) return;
-
     const schema = SCHEMAS[currentModule];
     const submitBtn = e.currentTarget.querySelector('[type="submit"]');
-
     isSubmitting = true;
     if (submitBtn) submitBtn.disabled = true;
 
     try {
       const payload = readPayload(schema);
       const res = currentModule === 'personnel'
-        ? (editingId
-            ? await window.KKYPersonnel?.update?.(editingId, payload)
-            : await window.KKYPersonnel?.create?.(payload))
-        : (editingId
-            ? await window.KKYModules?.updateItem?.(currentModule, editingId, payload)
-            : await window.KKYModules?.createItem?.(currentModule, payload));
-
-      if (res?.ok === false) {
-        notifyError(res.error || 'Kayıt kaydedilemedi.');
-        return;
-      }
-
+        ? (editingId ? await window.KKYPersonnel?.update?.(editingId, payload) : await window.KKYPersonnel?.create?.(payload))
+        : (editingId ? await window.KKYModules?.updateItem?.(currentModule, editingId, payload) : await window.KKYModules?.createItem?.(currentModule, payload));
+      if (res?.ok === false) { notifyError(res.error || 'Kayıt kaydedilemedi.'); return; }
       closeModal();
       renderTable();
     } catch (err) {
@@ -704,12 +829,8 @@
 
   document.getElementById('moduleSearchInput')?.addEventListener('input', renderTable);
 
-  window.KKYBus?.on('data:loaded', (p) => {
-    if (p?.module === currentModule) renderTable();
-  });
-  window.KKYBus?.on('data:changed', (p) => {
-    if (p?.module === currentModule) renderTable();
-  });
+  window.KKYBus?.on('data:loaded', (p) => { if (p?.module === currentModule) renderTable(); });
+  window.KKYBus?.on('data:changed', (p) => { if (p?.module === currentModule) renderTable(); });
   window.KKYBus?.on('nav:navigate', (p) => {
     if (!p?.view) return;
     if (p.view === 'overview') showOverview();
@@ -718,3 +839,6 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
+```[cite: 3, 4, 6]
+
+İstersen bir sonraki adımda **Sözleşmeler** sekmesine de aynı **PDF Rapor** butonunu ekleyebiliriz.
