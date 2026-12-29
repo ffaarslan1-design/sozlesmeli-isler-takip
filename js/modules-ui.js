@@ -494,8 +494,3 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-```[cite: 3]
-
-**Ek bir ufak düzeltme:** `submit` olayında `readPayload(schema)` artık `try` bloğunun içine alındı; böylece URL hatası çıkarsa `submitBtn.disabled` durumu `finally` içinde güvenle sıfırlanır[cite: 3].
-
-Bunu yerine koyduktan sonra bir test kaydı açıp kaydetmeyi dene; eğer `modules.js` veya `db.js` tarafında alanları filtreleyen/yok sayan bir yer varsa oraya geçeriz.
