@@ -172,6 +172,119 @@
   let isSubmitting = false;
   let pendingDelete = null;
 
+  // Modül bazlı kalıcı sıralama state'i
+  const moduleSortState = new Map();
+
+  function parseSortDate(val) {
+    const clean = String(val || '').trim();
+    if (!clean || clean === '-') return null;
+    const ymd = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymd) return Date.UTC(+ymd[1], +ymd[2] - 1, +ymd[3]);
+    const tr = clean.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+    if (tr) return Date.UTC(+tr[3], +tr[2] - 1, +tr[1]);
+    const dt = new Date(clean);
+    return isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+
+  function parseSortNum(val) {
+    const clean = String(val || '').replace(/\s+/g, ' ').trim();
+    if (!clean || clean === '-') return null;
+    if (!/^[+-]?[\d.,\s%₺$€]+$/.test(clean)) return null;
+    const m = clean.match(/([+-]?\d[\d.]*,\d{1,2}|[+-]?\d[\d.]*)/);
+    if (!m) return null;
+    const norm = m[1].includes(',')
+      ? m[1].replace(/\./g, '').replace(',', '.')
+      : m[1].replace(/,/g, '');
+    const n = parseFloat(norm);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function getSortValue(mod, r, colIdx) {
+    if (mod === 'personnel') {
+      return [
+        r.full_name || r.name || '',
+        r.title || r.role || '',
+        r.module || '',
+        r.email || '',
+        r.phone || '',
+        r.status || (r.is_active === false ? 'Pasif' : 'Aktif')
+      ][colIdx] ?? '';
+    }
+    if (mod === 'applications') {
+      return [
+        r.name || '',
+        r.category || '',
+        r.technical_responsible || '',
+        r.status || 'Aktif',
+        r.go_live_date || ''
+      ][colIdx] ?? '';
+    }
+    if (mod === 'projects') {
+      return [
+        r.name || '',
+        r.responsible || '',
+        Number(r.progress) || 0,
+        r.status || 'Devam Ediyor',
+        r.end_date || ''
+      ][colIdx] ?? '';
+    }
+    if (mod === 'integrations') {
+      return [
+        r.name || '',
+        `${r.source_system || ''} ${r.target_system || ''}`,
+        getIntegrationScope(r),
+        r.technical_responsible || '',
+        r.status || 'Aktif'
+      ][colIdx] ?? '';
+    }
+    if (mod === 'tasks') {
+      return [
+        r.title || '',
+        r.responsible || '',
+        r.priority || 'Orta',
+        isTaskCompleted(r) ? 'Tamamlandı' : (r.status || 'Açık'),
+        r.due_date || '',
+        isTaskCompleted(r) ? 1 : 0
+      ][colIdx] ?? '';
+    }
+    if (mod === 'meetings') {
+      return [
+        r.title || '',
+        r.meeting_date || '',
+        r.participants || '',
+        r.agenda || '',
+        r.decisions || ''
+      ][colIdx] ?? '';
+    }
+    return '';
+  }
+
+  function sortModuleRows(mod, rows) {
+    const st = moduleSortState.get(mod);
+    if (!st || st.col < 0) return rows;
+    const mul = st.dir === 'desc' ? -1 : 1;
+
+    return [...rows].sort((a, b) => {
+      const va = getSortValue(mod, a, st.col);
+      const vb = getSortValue(mod, b, st.col);
+
+      const da = parseSortDate(va);
+      const db = parseSortDate(vb);
+      if (da !== null && db !== null) return (da - db) * mul;
+
+      const na = parseSortNum(va);
+      const nb = parseSortNum(vb);
+      if (na !== null && nb !== null) return (na - nb) * mul;
+
+      const sa = String(va ?? '').trim();
+      const sb = String(vb ?? '').trim();
+      if (!sa && !sb) return 0;
+      if (!sa) return 1;
+      if (!sb) return -1;
+      return sa.localeCompare(sb, 'tr-TR', { numeric: true, sensitivity: 'base' }) * mul;
+    });
+  }
+
   function isTaskCompleted(r) {
     return Boolean(r?.completed) || String(r?.status || '').toLocaleLowerCase('tr-TR') === 'tamamlandı';
   }
@@ -390,7 +503,7 @@
   function exportModuleCsv(mod) {
     const schema = SCHEMAS[mod];
     if (!schema) return;
-    const rows = getFilteredRows(mod);
+    const rows = sortModuleRows(mod, getFilteredRows(mod));
     if (!rows.length) {
       notifyError('Dışa aktarılacak kayıt bulunamadı.');
       return;
@@ -431,7 +544,7 @@
   function exportModulePdf(mod) {
     const schema = SCHEMAS[mod];
     if (!schema) return;
-    const rows = getFilteredRows(mod);
+    const rows = sortModuleRows(mod, getFilteredRows(mod));
     if (!rows.length) {
       notifyError('PDF çıktısı için kayıt bulunamadı.');
       return;
@@ -696,20 +809,29 @@
     const body = document.getElementById('moduleTableBody');
     const canWrite = window.KKYAuth?.canWrite?.() ?? false;
     const canDelete = window.KKYAuth?.canDelete?.() ?? false;
+    const st = moduleSortState.get(currentModule) || { col: -1, dir: 'asc' };
 
     if (head) {
       head.innerHTML =
         `<th class="py-3 px-3 text-center w-12">#</th>` +
         schema.columns
-          .map((c, i) => `<th class="py-3 px-4 ${i === schema.columns.length - 1 ? 'text-center' : ''}">${esc(c)}</th>`)
+          .map((c, i) => {
+            const isAction = i === schema.columns.length - 1;
+            if (isAction) {
+              return `<th class="py-3 px-4 text-center">${esc(c)}</th>`;
+            }
+            const active = st.col === i;
+            const icon = active ? (st.dir === 'asc' ? '▲' : '▼') : '⇅';
+            const cls = active ? 'text-indigo-700' : '';
+            return `<th data-ui-sort="${i}" class="py-3 px-4 cursor-pointer select-none hover:text-indigo-700 whitespace-nowrap ${cls}">${esc(c)} <span class="text-[10px] ${active ? 'opacity-100' : 'opacity-50'}">${icon}</span></th>`;
+          })
           .join('');
     }
 
-    const rows = getFilteredRows(currentModule);
+    const rows = sortModuleRows(currentModule, getFilteredRows(currentModule));
     if (!body) return;
     if (rows.length === 0) {
       body.innerHTML = `<tr><td colspan="${schema.columns.length + 1}" class="py-10 text-center text-slate-400">Kayıt bulunamadı.</td></tr>`;
-      window.KKYTableSorting?.refresh?.();
       return;
     }
 
@@ -733,8 +855,6 @@
         `;
       })
       .join('');
-
-    window.KKYTableSorting?.refresh?.();
   }
 
   function showOverview() {
@@ -941,6 +1061,16 @@
   });
 
   document.addEventListener('click', async (e) => {
+    const sortTh = e.target.closest('[data-ui-sort]');
+    if (sortTh && currentModule) {
+      const col = Number(sortTh.dataset.uiSort);
+      const prev = moduleSortState.get(currentModule);
+      const dir = prev && prev.col === col && prev.dir === 'asc' ? 'desc' : 'asc';
+      moduleSortState.set(currentModule, { col, dir });
+      renderTable();
+      return;
+    }
+
     const taskTabBtn = e.target.closest('[data-task-tab]');
     if (taskTabBtn) {
       taskTab = taskTabBtn.dataset.taskTab === 'completed' ? 'completed' : 'active';
