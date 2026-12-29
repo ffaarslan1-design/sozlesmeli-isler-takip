@@ -166,8 +166,8 @@
   };
 
   let currentModule = null;
-  let taskTab = 'active'; // 'active' | 'completed'
-  let integrationTab = 'internal'; // 'internal' | 'external'
+  let taskTab = 'active';
+  let integrationTab = 'internal';
   let editingId = null;
   let isSubmitting = false;
   let pendingDelete = null;
@@ -224,6 +224,7 @@
   }
 
   function getRows(mod) {
+    if (!mod) return [];
     if (mod === 'personnel') {
       return window.KKYPersonnel?.getAll?.() || window.KKYModules?.getItems?.('personnel') || [];
     }
@@ -997,21 +998,24 @@
 
     const detailBtn = e.target.closest('[data-mod-detail]');
     if (detailBtn) {
-      const row = getRows(currentModule).find((r) => String(r.id) === String(detailBtn.dataset.modDetail));
+      if (!currentModule) return;
+      const row = getRows(currentModule).find((r) => r?.id != null && String(r.id) === String(detailBtn.dataset.modDetail));
       if (row) openDetailModal(currentModule, row);
       return;
     }
 
     const editBtn = e.target.closest('[data-mod-edit]');
     if (editBtn) {
-      const row = getRows(currentModule).find((r) => String(r.id) === String(editBtn.dataset.modEdit));
+      if (!currentModule) return;
+      const row = getRows(currentModule).find((r) => r?.id != null && String(r.id) === String(editBtn.dataset.modEdit));
       if (row) openModal(row);
       return;
     }
 
     const delBtn = e.target.closest('[data-mod-del]');
     if (delBtn) {
-      const row = getRows(currentModule).find((r) => String(r.id) === String(delBtn.dataset.modDel));
+      if (!currentModule) return;
+      const row = getRows(currentModule).find((r) => r?.id != null && String(r.id) === String(delBtn.dataset.modDel));
       if (row) openDeleteConfirm(currentModule, row);
       return;
     }
