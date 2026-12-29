@@ -1502,10 +1502,10 @@ create policy "dev_all_access" on public.sozlesmeli_isler
     <span>Kurumsal İç Kullanım Raporu</span>
     <button class="no-print" onclick="window.print()">Yazdır / PDF Kaydet</button>
   </div>
-  <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
 </body>
 </html>`);
         win.document.close();
+        win.addEventListener('load', () => setTimeout(() => win.print(), 250), { once: true });
     }
 
     function switchTab(tab) {
