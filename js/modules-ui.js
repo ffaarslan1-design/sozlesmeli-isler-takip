@@ -709,6 +709,7 @@
     if (!body) return;
     if (rows.length === 0) {
       body.innerHTML = `<tr><td colspan="${schema.columns.length + 1}" class="py-10 text-center text-slate-400">Kayıt bulunamadı.</td></tr>`;
+      window.KKYTableSorting?.refresh?.();
       return;
     }
 
@@ -732,6 +733,8 @@
         `;
       })
       .join('');
+
+    window.KKYTableSorting?.refresh?.();
   }
 
   function showOverview() {
