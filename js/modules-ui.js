@@ -783,10 +783,10 @@
       else payload[f.key] = String(val).trim();
     });
     if (currentModule === 'tasks') {
-      if (payload.completed && payload.status !== 'Tamamlandı') {
+      if (payload.completed) {
         payload.status = 'Tamamlandı';
-      } else if (!payload.completed && payload.status === 'Tamamlandı') {
-        payload.completed = true;
+      } else if (payload.status === 'Tamamlandı') {
+        payload.status = 'Devam Ediyor';
       }
     }
     if (currentModule === 'personnel') {
@@ -828,7 +828,7 @@
         notifyError(res.error || 'Görev durumu güncellenemedi.');
         return;
       }
-      notifyInfo(done ? 'Görev "Tamamlananlar" sekmesine taşındı.' : 'Görev "Aktif Görevler" sekmesine geri alındı.');
+      notifyInfo(done ? 'Görev "Tamamlananlar" alanına taşındı.' : 'Görev "Aktif Görevler" alanına geri alındı.');
       renderTable();
       window.KKYDashboard?.refresh?.({ source: 'tasks-toggle' });
     } catch (err) {
@@ -983,3 +983,6 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
+```[cite: 7]
+
+`js/modules.js` tarafında `tasks` için alan filtrelemesi varsa `completed` anahtarını da eklemeyi unutma; yoksa sayfayı yenileyince tekrar aktif listede görünebilir.
