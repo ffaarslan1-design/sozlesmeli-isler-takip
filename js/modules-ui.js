@@ -112,22 +112,32 @@
     tasks: {
       title: 'Görevler',
       subtitle: 'Açık ve takip edilen şube görevleri',
-      columns: ['Görev', 'Sorumlu', 'Öncelik', 'Durum', 'Termin Tarihi', 'İşlemler'],
+      columns: ['Görev', 'Sorumlu', 'Öncelik', 'Durum', 'Termin Tarihi', 'Tamamlandı', 'İşlemler'],
       fields: [
         { key: 'title', label: 'Görev Başlığı *', type: 'text', required: true },
         { key: 'responsible', label: 'Sorumlu', type: 'text' },
         { key: 'priority', label: 'Öncelik', type: 'select', options: ['Düşük', 'Orta', 'Yüksek', 'Kritik'] },
         { key: 'status', label: 'Durum', type: 'select', options: ['Açık', 'Devam Ediyor', 'Beklemede', 'Tamamlandı'] },
         { key: 'due_date', label: 'Termin Tarihi', type: 'date' },
+        { key: 'completed', label: 'Tamamlandı', type: 'checkbox' },
         { key: 'description', label: 'Açıklama', type: 'textarea' }
       ],
-      rowCells: (r) => [
-        esc(r.title || '-'),
-        esc(r.responsible || '-'),
-        esc(r.priority || 'Orta'),
-        statusBadge(r.status || 'Açık'),
-        esc(formatDate(r.due_date))
-      ]
+      rowCells: (r) => {
+        const done = isTaskCompleted(r);
+        return [
+          `<span class="${done ? 'line-through text-slate-400' : ''}">${esc(r.title || '-')}</span>`,
+          esc(r.responsible || '-'),
+          esc(r.priority || 'Orta'),
+          statusBadge(done ? 'Tamamlandı' : (r.status || 'Açık')),
+          esc(formatDate(r.due_date)),
+          `
+            <label class="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-200/60 cursor-pointer">
+              <input type="checkbox" ${done ? 'checked' : ''} data-task-toggle="${esc(r.id)}"
+                class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer">
+            </label>
+          `
+        ];
+      }
     },
     meetings: {
       title: 'Toplantılar',
@@ -151,9 +161,14 @@
   };
 
   let currentModule = null;
+  let taskTab = 'active'; // 'active' | 'completed'
   let editingId = null;
   let isSubmitting = false;
   let pendingDelete = null;
+
+  function isTaskCompleted(r) {
+    return Boolean(r?.completed) || String(r?.status || '').toLocaleLowerCase('tr-TR') === 'tamamlandı';
+  }
 
   function esc(v) {
     const d = document.createElement('div');
@@ -205,6 +220,11 @@
   function getFilteredRows(mod) {
     const q = (document.getElementById('moduleSearchInput')?.value || '').trim().toLocaleLowerCase('tr-TR');
     return getRows(mod).filter((r) => {
+      if (mod === 'tasks') {
+        const done = isTaskCompleted(r);
+        if (taskTab === 'completed' && !done) return false;
+        if (taskTab === 'active' && done) return false;
+      }
       if (!q) return true;
       return JSON.stringify(r).toLocaleLowerCase('tr-TR').includes(q);
     });
@@ -250,6 +270,55 @@
     addBtn.parentElement.insertBefore(wrap, addBtn);
   }
 
+  function ensureTaskTabsBar() {
+    const ws = document.getElementById('moduleWorkspace');
+    if (!ws) return;
+    let bar = document.getElementById('kkyTaskTabsBar');
+
+    if (currentModule !== 'tasks') {
+      bar?.classList.add('hidden');
+      return;
+    }
+
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'kkyTaskTabsBar';
+      bar.className = 'px-5 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2';
+      bar.innerHTML = `
+        <button type="button" data-task-tab="active"
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer">
+          <span>Aktif Görevler</span>
+          <span id="kkyTaskActiveCount" class="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">0</span>
+        </button>
+        <button type="button" data-task-tab="completed"
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer">
+          <span>Tamamlananlar</span>
+          <span id="kkyTaskCompletedCount" class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">0</span>
+        </button>
+      `;
+      const header = ws.firstElementChild;
+      header?.insertAdjacentElement('afterend', bar);
+    }
+
+    const allTasks = getRows('tasks');
+    const completedCount = allTasks.filter(isTaskCompleted).length;
+    const activeCount = allTasks.length - completedCount;
+
+    const activeBadge = document.getElementById('kkyTaskActiveCount');
+    const completedBadge = document.getElementById('kkyTaskCompletedCount');
+    if (activeBadge) activeBadge.textContent = String(activeCount);
+    if (completedBadge) completedBadge.textContent = String(completedCount);
+
+    bar.querySelectorAll('[data-task-tab]').forEach((btn) => {
+      const isSelected = btn.dataset.taskTab === taskTab;
+      btn.className = isSelected
+        ? 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-600 text-white border border-indigo-600 cursor-pointer'
+        : 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer';
+    });
+
+    bar.classList.remove('hidden');
+  }
+
   function exportModuleCsv(mod) {
     const schema = SCHEMAS[mod];
     if (!schema) return;
@@ -267,7 +336,7 @@
       ...rows.map((r) =>
         schema.fields
           .map((f) => {
-            const val = r[f.key];
+            const val = f.key === 'completed' ? (isTaskCompleted(r) ? 'Evet' : 'Hayır') : r[f.key];
             if (f.type === 'date') return csvEsc(formatDate(val));
             if (f.type === 'datetime-local') return csvEsc(formatDateTime(val));
             return csvEsc(val ?? '');
@@ -311,6 +380,10 @@
       .map((r) => {
         const tds = exportFields
           .map((f) => {
+            if (f.key === 'completed') {
+              const done = isTaskCompleted(r);
+              return `<td><span class="pill ${done ? 'pill-ok' : 'pill-warn'}">${done ? 'Evet' : 'Hayır'}</span></td>`;
+            }
             const v = r[f.key];
             if (f.key === 'status') {
               const s = String(v || '').toLocaleLowerCase('tr-TR');
@@ -385,10 +458,10 @@
     <span>Kurumsal İç Kullanım Raporu</span>
     <button class="no-print" onclick="window.print()">Yazdır / PDF Kaydet</button>
   </div>
-  <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
 </body>
 </html>`);
     win.document.close();
+    win.addEventListener('load', () => setTimeout(() => win.print(), 250), { once: true });
   }
 
   function ensureDetailModal() {
@@ -419,6 +492,11 @@
   }
 
   function formatDetailValue(field, record) {
+    if (field.key === 'completed') {
+      return isTaskCompleted(record)
+        ? '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">Evet</span>'
+        : '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700">Hayır</span>';
+    }
     const val = record?.[field.key];
     if (val == null || String(val).trim() === '') return '<span class="text-slate-400">-</span>';
     if (field.key === 'status') return statusBadge(val);
@@ -530,6 +608,7 @@
   function renderTable() {
     if (!currentModule) return;
     ensureExportButtons();
+    ensureTaskTabsBar();
 
     const schema = SCHEMAS[currentModule];
     const head = document.getElementById('moduleTableHead');
@@ -572,6 +651,7 @@
 
   function showOverview() {
     currentModule = null;
+    ensureTaskTabsBar();
     document.getElementById('moduleWorkspace')?.classList.add('hidden');
     document.getElementById('contractsStatsSection')?.classList.add('hidden');
     document.getElementById('contractsTableSection')?.classList.add('hidden');
@@ -588,6 +668,7 @@
     }
     if (!SCHEMAS[mod]) return;
     currentModule = mod;
+    if (mod === 'tasks') taskTab = 'active';
     const schema = SCHEMAS[mod];
 
     document.getElementById('kkyOverviewSection')?.classList.add('hidden');
@@ -600,6 +681,7 @@
     document.getElementById('moduleWorkspaceSubtitle').textContent = schema.subtitle;
 
     ensureExportButtons();
+    ensureTaskTabsBar();
     syncTabStyles(mod);
     renderTable();
   }
@@ -610,12 +692,23 @@
 
     container.innerHTML = schema.fields
       .map((f) => {
+        const id = `mod_f_${f.key}`;
+        const req = f.required ? 'required' : '';
+
+        if (f.type === 'checkbox') {
+          const checked = f.key === 'completed' ? isTaskCompleted(record) : Boolean(record?.[f.key]);
+          return `
+            <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+              <input id="${id}" name="${f.key}" type="checkbox" ${checked ? 'checked' : ''}
+                class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer">
+              <span class="text-xs font-semibold text-slate-700">${esc(f.label)}</span>
+            </label>`;
+        }
+
         const rawVal = record ? record[f.key] : '';
         const val = f.type === 'datetime-local'
           ? toDatetimeLocal(rawVal)
           : (rawVal ?? (f.key === 'active_env' ? 'test' : ''));
-        const req = f.required ? 'required' : '';
-        const id = `mod_f_${f.key}`;
 
         if (f.type === 'textarea') {
           return `
@@ -680,11 +773,22 @@
     schema.fields.forEach((f) => {
       const el = document.getElementById(`mod_f_${f.key}`);
       if (!el) return;
+      if (f.type === 'checkbox') {
+        payload[f.key] = Boolean(el.checked);
+        return;
+      }
       const val = el.value;
       if (f.type === 'number') payload[f.key] = val === '' ? 0 : parseInt(val, 10);
       else if (f.type === 'date' || f.type === 'datetime-local') payload[f.key] = val ? (f.type === 'datetime-local' ? new Date(val).toISOString() : val) : null;
       else payload[f.key] = String(val).trim();
     });
+    if (currentModule === 'tasks') {
+      if (payload.completed && payload.status !== 'Tamamlandı') {
+        payload.status = 'Tamamlandı';
+      } else if (!payload.completed && payload.status === 'Tamamlandı') {
+        payload.completed = true;
+      }
+    }
     if (currentModule === 'personnel') {
       payload.module = payload.module || null;
       payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
@@ -702,6 +806,39 @@
     return payload;
   }
 
+  document.addEventListener('change', async (e) => {
+    const cb = e.target.closest('[data-task-toggle]');
+    if (!cb || currentModule !== 'tasks') return;
+
+    const id = cb.dataset.taskToggle;
+    const done = cb.checked;
+    const existing = getRows('tasks').find((r) => String(r.id) === String(id));
+    if (!existing) return;
+
+    const nextStatus = done ? 'Tamamlandı' : (existing.status === 'Tamamlandı' ? 'Devam Ediyor' : (existing.status || 'Açık'));
+    cb.disabled = true;
+
+    try {
+      const res = await window.KKYModules?.updateItem?.('tasks', id, {
+        completed: done,
+        status: nextStatus
+      });
+      if (res?.ok === false) {
+        cb.checked = !done;
+        notifyError(res.error || 'Görev durumu güncellenemedi.');
+        return;
+      }
+      notifyInfo(done ? 'Görev "Tamamlananlar" sekmesine taşındı.' : 'Görev "Aktif Görevler" sekmesine geri alındı.');
+      renderTable();
+      window.KKYDashboard?.refresh?.({ source: 'tasks-toggle' });
+    } catch (err) {
+      cb.checked = !done;
+      notifyError(err?.message || 'Görev durumu güncellenemedi.');
+    } finally {
+      cb.disabled = false;
+    }
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pendingDelete) { closeDeleteConfirm(); return; }
@@ -710,6 +847,13 @@
   });
 
   document.addEventListener('click', async (e) => {
+    const taskTabBtn = e.target.closest('[data-task-tab]');
+    if (taskTabBtn) {
+      taskTab = taskTabBtn.dataset.taskTab === 'completed' ? 'completed' : 'active';
+      renderTable();
+      return;
+    }
+
     if (e.target.closest('#btnModuleExportCsv')) {
       if (currentModule) exportModuleCsv(currentModule);
       return;
@@ -839,4 +983,3 @@
 
   window.KKYModulesUI = Object.freeze({ showModule, showOverview, renderTable });
 })();
-
