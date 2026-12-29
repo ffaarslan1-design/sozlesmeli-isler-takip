@@ -396,14 +396,15 @@
       return;
     }
 
-    const headers = schema.fields.map((f) => f.label.replace(/\s*\*$/, ''));
+    const headers = ['#', ...schema.fields.map((f) => f.label.replace(/\s*\*$/, ''))];
     const csvEsc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
 
     const lines = [
       headers.map(csvEsc).join(';'),
-      ...rows.map((r) =>
-        schema.fields
-          .map((f) => {
+      ...rows.map((r, idx) =>
+        [
+          csvEsc(idx + 1),
+          ...schema.fields.map((f) => {
             if (f.key === 'completed') return csvEsc(isTaskCompleted(r) ? 'Evet' : 'Hayır');
             if (f.key === 'scope_type') return csvEsc(getIntegrationScope(r));
             const val = r[f.key];
@@ -411,7 +412,7 @@
             if (f.type === 'datetime-local') return csvEsc(formatDateTime(val));
             return csvEsc(val ?? '');
           })
-          .join(';')
+        ].join(';')
       )
     ];
 
@@ -445,9 +446,10 @@
     }).length;
 
     const exportFields = schema.fields.filter((f) => f.key !== 'description' && f.key !== 'agenda' && f.key !== 'decisions');
-    const headHtml = exportFields.map((f) => `<th>${esc(f.label.replace(/\s*\*$/, ''))}</th>`).join('');
+    const headHtml = `<th style="width:36px;text-align:center">#</th>` + exportFields.map((f) => `<th>${esc(f.label.replace(/\s*\*$/, ''))}</th>`).join('');
     const bodyHtml = rows
-      .map((r) => {
+      .map((r, idx) => {
+        const numTd = `<td style="text-align:center;font-weight:600;color:#64748b">${idx + 1}</td>`;
         const tds = exportFields
           .map((f) => {
             if (f.key === 'completed') {
@@ -470,7 +472,7 @@
             return `<td>${esc(v ?? '-')}</td>`;
           })
           .join('');
-        return `<tr>${tds}</tr>`;
+        return `<tr>${numTd}${tds}</tr>`;
       })
       .join('');
 
@@ -696,26 +698,30 @@
     const canDelete = window.KKYAuth?.canDelete?.() ?? false;
 
     if (head) {
-      head.innerHTML = schema.columns
-        .map((c, i) => `<th class="py-3 px-4 ${i === schema.columns.length - 1 ? 'text-center' : ''}">${esc(c)}</th>`)
-        .join('');
+      head.innerHTML =
+        `<th class="py-3 px-3 text-center w-12">#</th>` +
+        schema.columns
+          .map((c, i) => `<th class="py-3 px-4 ${i === schema.columns.length - 1 ? 'text-center' : ''}">${esc(c)}</th>`)
+          .join('');
     }
 
     const rows = getFilteredRows(currentModule);
     if (!body) return;
     if (rows.length === 0) {
-      body.innerHTML = `<tr><td colspan="${schema.columns.length}" class="py-10 text-center text-slate-400">Kayıt bulunamadı.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="${schema.columns.length + 1}" class="py-10 text-center text-slate-400">Kayıt bulunamadı.</td></tr>`;
       return;
     }
 
     body.innerHTML = rows
-      .map((r) => {
+      .map((r, idx) => {
+        const numCell = `<td class="py-3 px-3 text-center text-xs font-semibold text-slate-400 tabular-nums">${idx + 1}</td>`;
         const cells = schema
           .rowCells(r)
           .map((html, i) => `<td class="py-3 px-4 ${i === 0 ? 'font-medium text-slate-900' : 'text-slate-600'}">${html}</td>`)
           .join('');
         return `
           <tr class="hover:bg-slate-50">
+            ${numCell}
             ${cells}
             <td class="py-3 px-4 text-center whitespace-nowrap">
               <button type="button" data-mod-detail="${esc(r.id)}" class="px-2.5 py-1 text-xs rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 mr-1 cursor-pointer">Detay</button>
