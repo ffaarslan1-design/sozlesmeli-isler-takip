@@ -53,7 +53,7 @@
     projects: {
       title: 'Projeler',
       subtitle: 'Devam eden ve planlanan BT projeleri',
-      columns: ['Proje', 'Sorumlu', 'İlerleme', 'Durum', 'Bitiş Tarihi', 'İşlemler'],
+      columns: ['Proje', 'Sorumlu', 'İlerleme', 'Durum', 'Bitiş Tarihi', 'Tamamlandı', 'İşlemler'],
       fields: [
         { key: 'name', label: 'Proje Adı *', type: 'text', required: true },
         { key: 'responsible', label: 'Sorumlu', type: 'text' },
@@ -61,15 +61,25 @@
         { key: 'progress', label: 'İlerleme (%)', type: 'number', min: 0, max: 100 },
         { key: 'start_date', label: 'Başlangıç Tarihi', type: 'date' },
         { key: 'end_date', label: 'Bitiş Tarihi', type: 'date' },
+        { key: 'completed', label: 'Tamamlandı (Uygulamalara Aktar)', type: 'checkbox' },
         { key: 'description', label: 'Açıklama', type: 'textarea' }
       ],
-      rowCells: (r) => [
-        esc(r.name || '-'),
-        esc(r.responsible || '-'),
-        `${Number(r.progress) || 0}%`,
-        statusBadge(r.status || 'Devam Ediyor'),
-        esc(formatDate(r.end_date))
-      ]
+      rowCells: (r) => {
+        const done = isProjectCompleted(r);
+        return [
+          `<span class="${done ? 'line-through text-slate-400' : ''}">${esc(r.name || '-')}</span>`,
+          esc(r.responsible || '-'),
+          `${Number(r.progress) || 0}%`,
+          statusBadge(done ? 'Tamamlandı' : (r.status || 'Devam Ediyor')),
+          esc(formatDate(r.end_date)),
+          `
+            <label class="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-200/60 cursor-pointer">
+              <input type="checkbox" ${done ? 'checked' : ''} data-project-toggle="${esc(r.id)}"
+                class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer">
+            </label>
+          `
+        ];
+      }
     },
     integrations: {
       title: 'Entegrasyonlar',
@@ -172,7 +182,6 @@
   let isSubmitting = false;
   let pendingDelete = null;
 
-  // Modül bazlı kalıcı sıralama state'i
   const moduleSortState = new Map();
 
   function parseSortDate(val) {
@@ -220,12 +229,14 @@
       ][colIdx] ?? '';
     }
     if (mod === 'projects') {
+      const done = isProjectCompleted(r);
       return [
         r.name || '',
         r.responsible || '',
         Number(r.progress) || 0,
-        r.status || 'Devam Ediyor',
-        r.end_date || ''
+        done ? 'Tamamlandı' : (r.status || 'Devam Ediyor'),
+        r.end_date || '',
+        done ? 1 : 0
       ][colIdx] ?? '';
     }
     if (mod === 'integrations') {
@@ -238,13 +249,14 @@
       ][colIdx] ?? '';
     }
     if (mod === 'tasks') {
+      const done = isTaskCompleted(r);
       return [
         r.title || '',
         r.responsible || '',
         r.priority || 'Orta',
-        isTaskCompleted(r) ? 'Tamamlandı' : (r.status || 'Açık'),
+        done ? 'Tamamlandı' : (r.status || 'Açık'),
         r.due_date || '',
-        isTaskCompleted(r) ? 1 : 0
+        done ? 1 : 0
       ][colIdx] ?? '';
     }
     if (mod === 'meetings') {
@@ -286,6 +298,10 @@
   }
 
   function isTaskCompleted(r) {
+    return Boolean(r?.completed) || String(r?.status || '').toLocaleLowerCase('tr-TR') === 'tamamlandı';
+  }
+
+  function isProjectCompleted(r) {
     return Boolean(r?.completed) || String(r?.status || '').toLocaleLowerCase('tr-TR') === 'tamamlandı';
   }
 
@@ -360,6 +376,52 @@
       if (!q) return true;
       return JSON.stringify(r).toLocaleLowerCase('tr-TR').includes(q);
     });
+  }
+
+  async function promoteCompletedProject(projectRecord, switchToApps = true) {
+    if (!projectRecord || !isProjectCompleted(projectRecord)) return false;
+
+    const existingApps = window.KKYModules?.getItems?.('applications') || [];
+    const projName = String(projectRecord.name || '').trim().toLocaleLowerCase('tr-TR');
+    const duplicate = existingApps.some(
+      (a) => String(a.name || '').trim().toLocaleLowerCase('tr-TR') === projName
+    );
+
+    if (!projectRecord.transferred_to_app && !duplicate) {
+      const appPayload = {
+        name: projectRecord.name,
+        category: 'Proje Çıktısı',
+        technical_responsible: projectRecord.responsible || '',
+        business_owner: 'KKY Şube Müdürlüğü',
+        technology: '',
+        status: 'Aktif',
+        go_live_date: projectRecord.end_date || new Date().toISOString().slice(0, 10),
+        description: projectRecord.description || `Projeler modülünden aktarıldı: ${projectRecord.name}`
+      };
+
+      const created = await window.KKYModules?.createItem?.('applications', appPayload);
+      if (created?.ok === false) {
+        notifyError(created.error || 'Uygulamalar modülüne aktarım yapılamadı.');
+        return false;
+      }
+    }
+
+    if (projectRecord.id != null && !projectRecord.transferred_to_app) {
+      await window.KKYModules?.updateItem?.('projects', projectRecord.id, {
+        completed: true,
+        status: 'Tamamlandı',
+        progress: 100,
+        transferred_to_app: true
+      });
+    }
+
+    notifyInfo('Proje tamamlandı ve Uygulamalar modülüne aktarıldı.');
+    window.KKYDashboard?.refresh?.({ source: 'project-promoted' });
+
+    if (switchToApps) {
+      showModule('applications');
+    }
+    return true;
   }
 
   function syncTabStyles(activeKey) {
@@ -518,7 +580,10 @@
         [
           csvEsc(idx + 1),
           ...schema.fields.map((f) => {
-            if (f.key === 'completed') return csvEsc(isTaskCompleted(r) ? 'Evet' : 'Hayır');
+            if (f.key === 'completed') {
+              const done = mod === 'projects' ? isProjectCompleted(r) : isTaskCompleted(r);
+              return csvEsc(done ? 'Evet' : 'Hayır');
+            }
             if (f.key === 'scope_type') return csvEsc(getIntegrationScope(r));
             const val = r[f.key];
             if (f.type === 'date') return csvEsc(formatDate(val));
@@ -566,7 +631,7 @@
         const tds = exportFields
           .map((f) => {
             if (f.key === 'completed') {
-              const done = isTaskCompleted(r);
+              const done = mod === 'projects' ? isProjectCompleted(r) : isTaskCompleted(r);
               return `<td><span class="pill ${done ? 'pill-ok' : 'pill-warn'}">${done ? 'Evet' : 'Hayır'}</span></td>`;
             }
             if (f.key === 'scope_type') {
@@ -682,7 +747,8 @@
 
   function formatDetailValue(field, record) {
     if (field.key === 'completed') {
-      return isTaskCompleted(record)
+      const done = currentModule === 'projects' ? isProjectCompleted(record) : isTaskCompleted(record);
+      return done
         ? '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">Evet</span>'
         : '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-700">Hayır</span>';
     }
@@ -907,7 +973,9 @@
         const req = f.required ? 'required' : '';
 
         if (f.type === 'checkbox') {
-          const checked = f.key === 'completed' ? isTaskCompleted(record) : Boolean(record?.[f.key]);
+          const checked = f.key === 'completed'
+            ? (currentModule === 'projects' ? isProjectCompleted(record) : isTaskCompleted(record))
+            : Boolean(record?.[f.key]);
           return `
             <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
               <input id="${id}" name="${f.key}" type="checkbox" ${checked ? 'checked' : ''}
@@ -1002,6 +1070,14 @@
         payload.status = 'Devam Ediyor';
       }
     }
+    if (currentModule === 'projects') {
+      if (payload.completed) {
+        payload.status = 'Tamamlandı';
+        payload.progress = 100;
+      } else if (payload.status === 'Tamamlandı') {
+        payload.status = 'Devam Ediyor';
+      }
+    }
     if (currentModule === 'personnel') {
       payload.module = payload.module || null;
       payload.is_active = String(payload.status || '').toLocaleLowerCase('tr-TR') !== 'pasif';
@@ -1021,6 +1097,47 @@
   }
 
   document.addEventListener('change', async (e) => {
+    const projCb = e.target.closest('[data-project-toggle]');
+    if (projCb && currentModule === 'projects') {
+      const id = projCb.dataset.projectToggle;
+      const done = projCb.checked;
+      const existing = getRows('projects').find((r) => String(r.id) === String(id));
+      if (!existing) return;
+
+      const nextStatus = done ? 'Tamamlandı' : (existing.status === 'Tamamlandı' ? 'Devam Ediyor' : (existing.status || 'Devam Ediyor'));
+      projCb.disabled = true;
+
+      try {
+        const updatePatch = {
+          completed: done,
+          status: nextStatus
+        };
+        if (done) updatePatch.progress = 100;
+
+        const res = await window.KKYModules?.updateItem?.('projects', id, updatePatch);
+        if (res?.ok === false) {
+          projCb.checked = !done;
+          notifyError(res.error || 'Proje durumu güncellenemedi.');
+          return;
+        }
+
+        const merged = { ...existing, ...updatePatch, ...(res?.data || {}) };
+        if (done) {
+          await promoteCompletedProject(merged, true);
+        } else {
+          notifyInfo('Proje durumu güncellendi.');
+          renderTable();
+          window.KKYDashboard?.refresh?.({ source: 'projects-toggle' });
+        }
+      } catch (err) {
+        projCb.checked = !done;
+        notifyError(err?.message || 'Proje durumu güncellenemedi.');
+      } finally {
+        projCb.disabled = false;
+      }
+      return;
+    }
+
     const cb = e.target.closest('[data-task-toggle]');
     if (!cb || currentModule !== 'tasks') return;
 
@@ -1184,19 +1301,27 @@
   document.getElementById('moduleForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!currentModule || isSubmitting) return;
-    const schema = SCHEMAS[currentModule];
+    const modAtSubmit = currentModule;
+    const schema = SCHEMAS[modAtSubmit];
     const submitBtn = e.currentTarget.querySelector('[type="submit"]');
     isSubmitting = true;
     if (submitBtn) submitBtn.disabled = true;
 
     try {
       const payload = readPayload(schema);
-      const res = currentModule === 'personnel'
+      const res = modAtSubmit === 'personnel'
         ? (editingId ? await window.KKYPersonnel?.update?.(editingId, payload) : await window.KKYPersonnel?.create?.(payload))
-        : (editingId ? await window.KKYModules?.updateItem?.(currentModule, editingId, payload) : await window.KKYModules?.createItem?.(currentModule, payload));
+        : (editingId ? await window.KKYModules?.updateItem?.(modAtSubmit, editingId, payload) : await window.KKYModules?.createItem?.(modAtSubmit, payload));
       if (res?.ok === false) { notifyError(res.error || 'Kayıt kaydedilemedi.'); return; }
+
+      const savedRow = res?.data || { id: editingId, ...payload };
       closeModal();
-      renderTable();
+
+      if (modAtSubmit === 'projects' && isProjectCompleted(savedRow)) {
+        await promoteCompletedProject(savedRow, true);
+      } else {
+        renderTable();
+      }
     } catch (err) {
       notifyError(err?.message || 'Kaydetme sırasında hata oluştu.');
     } finally {
