@@ -84,7 +84,7 @@
     integrations: {
       title: 'Entegrasyonlar',
       subtitle: 'Kurum içi ve kurum dışı servis entegrasyonları',
-      columns: ['Entegrasyon', 'Kaynak → Hedef', 'Kapsam', 'Teknik Sorumlu', 'Durum', 'İşlemler'],
+      columns: ['Entegrasyon', 'Kaynak → Hedef', 'Kapsam', 'Teknik Sorumlu', 'Doküman', 'Durum', 'İşlemler'],
       fields: [
         { key: 'name', label: 'Entegrasyon Adı *', type: 'text', required: true },
         { key: 'source_system', label: 'Kaynak Sistem', type: 'text' },
@@ -94,6 +94,7 @@
         { key: 'test_url', label: 'Test URL', type: 'url', placeholder: 'https://test...' },
         { key: 'prod_url', label: 'Canlı URL', type: 'url', placeholder: 'https://...' },
         { key: 'active_env', label: 'Aktif Ortam', type: 'select', options: ['test', 'prod'] },
+        { key: 'doc_file', label: 'Doküman (PDF, Word, Excel, ZIP)', type: 'file' },
         { key: 'status', label: 'Durum', type: 'select', options: ['Aktif', 'Testte', 'Sorunlu', 'Pasif'] },
         { key: 'description', label: 'Açıklama', type: 'textarea' }
       ],
@@ -115,11 +116,20 @@
           ? 'bg-indigo-50 text-indigo-700'
           : 'bg-sky-50 text-sky-700';
 
+        const docCell = r.doc_url && isSafeUrl(r.doc_url)
+          ? `<a href="${esc(r.doc_url)}" target="_blank" rel="noopener noreferrer" download="${esc(r.doc_name || 'dokuman')}"
+               class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
+               title="${esc(r.doc_name || 'Dokümanı indir')}">
+               <i class="fa-solid fa-download"></i><span>${esc(shortText(r.doc_name || 'İndir', 18))}</span>
+             </a>`
+          : `<span class="text-slate-400 text-xs">-</span>`;
+
         return [
           `<div>${esc(r.name || '-')}</div>${urlLine}`,
           esc(`${r.source_system || '-'} → ${r.target_system || '-'}`),
           `<span class="px-2.5 py-1 text-xs font-semibold rounded-full ${scopeCls}">${esc(scope)}</span>`,
           esc(r.technical_responsible || '-'),
+          docCell,
           statusBadge(r.status || 'Aktif')
         ];
       }
@@ -245,6 +255,7 @@
         `${r.source_system || ''} ${r.target_system || ''}`,
         getIntegrationScope(r),
         r.technical_responsible || '',
+        r.doc_name || '',
         r.status || 'Aktif'
       ][colIdx] ?? '';
     }
@@ -424,6 +435,30 @@
     return true;
   }
 
+  async function uploadIntegrationDoc(file) {
+    const client = window.supabaseClient || window.KKYSupabase || window.sb;
+    if (!client?.storage) {
+      throw new Error('Supabase Storage istemcisi bulunamadı.');
+    }
+    const safeName = String(file.name || 'dokuman').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${safeName}`;
+
+    const { error } = await client.storage
+      .from('integration-docs')
+      .upload(path, file, { upsert: false });
+    if (error) throw error;
+
+    const { data } = client.storage
+      .from('integration-docs')
+      .getPublicUrl(path);
+
+    return {
+      doc_name: file.name,
+      doc_path: path,
+      doc_url: data?.publicUrl || ''
+    };
+  }
+
   function syncTabStyles(activeKey) {
     document.querySelectorAll('[data-module-tab]').forEach((btn) => {
       const active = btn.dataset.moduleTab === activeKey;
@@ -571,7 +606,8 @@
       return;
     }
 
-    const headers = ['#', ...schema.fields.map((f) => f.label.replace(/\s*\*$/, ''))];
+    const exportFields = schema.fields.filter((f) => f.type !== 'file');
+    const headers = ['#', ...exportFields.map((f) => f.label.replace(/\s*\*$/, ''))];
     const csvEsc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
 
     const lines = [
@@ -579,7 +615,7 @@
       ...rows.map((r, idx) =>
         [
           csvEsc(idx + 1),
-          ...schema.fields.map((f) => {
+          ...exportFields.map((f) => {
             if (f.key === 'completed') {
               const done = mod === 'projects' ? isProjectCompleted(r) : isTaskCompleted(r);
               return csvEsc(done ? 'Evet' : 'Hayır');
@@ -623,7 +659,7 @@
       return s.includes('sorun') || s.includes('pasif') || s.includes('bekle');
     }).length;
 
-    const exportFields = schema.fields.filter((f) => f.key !== 'description' && f.key !== 'agenda' && f.key !== 'decisions');
+    const exportFields = schema.fields.filter((f) => f.type !== 'file' && f.key !== 'description' && f.key !== 'agenda' && f.key !== 'decisions');
     const headHtml = `<th style="width:36px;text-align:center">#</th>` + exportFields.map((f) => `<th>${esc(f.label.replace(/\s*\*$/, ''))}</th>`).join('');
     const bodyHtml = rows
       .map((r, idx) => {
@@ -746,6 +782,17 @@
   }
 
   function formatDetailValue(field, record) {
+    if (field.type === 'file') {
+      if (record?.doc_url && isSafeUrl(record.doc_url)) {
+        return `
+          <a href="${esc(record.doc_url)}" target="_blank" rel="noopener noreferrer" download="${esc(record.doc_name || 'dokuman')}"
+             class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+            <i class="fa-solid fa-download"></i><span>${esc(record.doc_name || 'Dokümanı İndir')}</span>
+          </a>
+        `;
+      }
+      return '<span class="text-slate-400">-</span>';
+    }
     if (field.key === 'completed') {
       const done = currentModule === 'projects' ? isProjectCompleted(record) : isTaskCompleted(record);
       return done
@@ -791,7 +838,7 @@
       <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         ${schema.fields
           .map((f) => {
-            const fullWidth = f.type === 'textarea' || f.type === 'url' ? 'sm:col-span-2' : '';
+            const fullWidth = f.type === 'textarea' || f.type === 'url' || f.type === 'file' ? 'sm:col-span-2' : '';
             return `
               <div class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 ${fullWidth}">
                 <dt class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">${esc(f.label.replace(/\s*\*$/, ''))}</dt>
@@ -972,6 +1019,24 @@
         const id = `mod_f_${f.key}`;
         const req = f.required ? 'required' : '';
 
+        if (f.type === 'file') {
+          const existingLink = record?.doc_url && isSafeUrl(record.doc_url)
+            ? `<div class="mt-1.5 flex items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                 <span class="truncate">Mevcut: <strong>${esc(record.doc_name || 'Doküman')}</strong></span>
+                 <a href="${esc(record.doc_url)}" target="_blank" rel="noopener noreferrer" download="${esc(record.doc_name || 'dokuman')}"
+                    class="text-indigo-600 hover:underline font-semibold shrink-0">İndir</a>
+               </div>`
+            : '';
+          return `
+            <div>
+              <label for="${id}" class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)}</label>
+              <input id="${id}" name="${f.key}" type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.png,.jpg,.jpeg"
+                class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer">
+              ${existingLink}
+            </div>`;
+        }
+
         if (f.type === 'checkbox') {
           const checked = f.key === 'completed'
             ? (currentModule === 'projects' ? isProjectCompleted(record) : isTaskCompleted(record))
@@ -1052,6 +1117,7 @@
   function readPayload(schema) {
     const payload = {};
     schema.fields.forEach((f) => {
+      if (f.type === 'file') return;
       const el = document.getElementById(`mod_f_${f.key}`);
       if (!el) return;
       if (f.type === 'checkbox') {
@@ -1309,6 +1375,23 @@
 
     try {
       const payload = readPayload(schema);
+
+      if (modAtSubmit === 'integrations') {
+        const fileInput = document.getElementById('mod_f_doc_file');
+        const selectedFile = fileInput?.files?.[0];
+        if (selectedFile) {
+          const uploaded = await uploadIntegrationDoc(selectedFile);
+          Object.assign(payload, uploaded);
+        } else if (editingId) {
+          const oldRow = getRows('integrations').find((r) => String(r.id) === String(editingId));
+          if (oldRow) {
+            payload.doc_name = oldRow.doc_name || null;
+            payload.doc_url = oldRow.doc_url || null;
+            payload.doc_path = oldRow.doc_path || null;
+          }
+        }
+      }
+
       const res = modAtSubmit === 'personnel'
         ? (editingId ? await window.KKYPersonnel?.update?.(editingId, payload) : await window.KKYPersonnel?.create?.(payload))
         : (editingId ? await window.KKYModules?.updateItem?.(modAtSubmit, editingId, payload) : await window.KKYModules?.createItem?.(modAtSubmit, payload));
